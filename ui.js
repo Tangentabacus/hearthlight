@@ -25,6 +25,23 @@ let zoomTarget = 2.6, zoomAnchor = null;
 let mouse = { x: 0, y: 0, down: false, dragged: false, sx: 0, sy: 0 };
 let dpr = 1;
 let lightAnim = BASE_LIGHT;
+/* each brazier's light breathes in and out like the Hearth's: id → drawn radius */
+const torchAnim = new Map();
+const darkCv = document.createElement('canvas');
+const darkCtx = darkCv.getContext('2d');
+const torchTarget = t => (t.fuel || 0) > 0 && !t.ruined ? TORCH_R : 0;
+function updateTorchAnim(dt) {
+  const alive = new Set();
+  for (const t of TORCHES) {
+    alive.add(t.id);
+    torchAnim.set(t.id, lerp(torchAnim.get(t.id) || 0, torchTarget(t), Math.min(1, dt * 1.6)));
+  }
+  for (const id of torchAnim.keys()) if (!alive.has(id)) torchAnim.delete(id);
+}
+function snapTorchAnim() {
+  torchAnim.clear();
+  for (const t of TORCHES) torchAnim.set(t.id, torchTarget(t));
+}
 let pulse = null;
 let chronTab = 'chron';
 let settings = { sound: true };
@@ -254,6 +271,13 @@ function refreshUI() {
   if (totalSlots > 0) vrows += `<div>🛠️ ${working}<span class="cap">/${totalSlots}</span></div>`;
   if (kids) vrows += `<div>👶 ${kids}</div>`;
   if (militia) vrows += `<div>🛡️ ${militia}</div>`;
+  if (G.raid && G.raid.spawned) {
+    const left = G.monsters.filter(m => m.raid === G.raid.id).length;
+    vrows += `<div class="raidrow" data-raid="1" title="Show me">⚔️ raid · ${left} left</div>`;
+  } else if (G.raid && G.raid.warned) {
+    const when = G.day < Math.floor(G.raid.at) ? 'tomorrow' : 'tonight';
+    vrows += `<div class="raidrow" data-raid="1" title="Show me">⚠️ ${raidDir()} · ${when}${G.raid.warned > 1 ? ` · ${G.raid.size}` : ''}</div>`;
+  }
   $('villagehud').innerHTML = vrows;
 
   // hearth: a yellow button and the fire itself — no meters, no prices
@@ -421,7 +445,7 @@ function refreshBubble() {
           `<button class="btn crewbtn" id="crewplus">+</button></span></div>`;
         inner += crew.slice(0, 5).map(v => `<div class="sdesc">· ${v.name} ${v.family}${(v.apt[b.type] || 1) > 1.12 ? ' — a deft hand' : ''}${nursing(v) ? ' — cradle-bound' : ''}</div>`).join('');
         if (!crew.length && !b.halt && workplaceViable(b)) inner += `<div class="sdesc" style="color:var(--bad)">No one works here yet.</div>`;
-        if (!workplaceViable(b) && b.type !== 'farm') inner += `<div class="sdesc" style="color:var(--bad)">Nothing left to gather in reach.</div>`;
+        if (!workplaceViable(b) && b.type !== 'farm' && b.type !== 'lamplighter') inner += `<div class="sdesc" style="color:var(--bad)">Nothing left to gather in reach.</div>`;
       }
       if (b.type === 'farm') {
         const ph = { fallow: season() === 3 ? 'frozen' : 'fallow', till: 'breaking ground', sow: 'sowing', grow: b.growth >= 1 ? 'ripe' : b.growth > 0.5 ? 'swelling' : 'green shoots', harvest: 'harvest!' }[b.phase || 'fallow'];
@@ -437,6 +461,20 @@ function refreshBubble() {
         const f2 = b.fuel || 0;
         const lbl = f2 > 20 ? 'burning strong' : f2 > 8 ? 'burning steady' : f2 > 0 ? 'wants wood, badly' : 'cold and dark — its circle belongs to the night';
         inner += `<div class="srow"><span>The flame</span><b>${lbl}</b></div>`;
+        const net = brazierNetwork();
+        const coming = G.villagers.find(v => v.lampFor === b.id);
+        if (coming) inner += `<div class="sdesc">🪔 ${coming.name} is on the way with wood.</div>`;
+        else if (net.reach.has(b.id)) inner += `<div class="sdesc">On the chain of light${G.builds.some(p => p.type === 'lamplighter' && p.built && !p.ruined) ? ' — lamplighters will keep it fed.' : '. A Lamplighter\'s Post would keep it fed.'}</div>`;
+        else inner += `<div class="sdesc" style="color:var(--bad)">Cut off — the chain of light is broken before it. No one can walk here; only you can feed it.</div>`;
+      }
+      if (b.type === 'lamplighter') {
+        const net = brazierNetwork();
+        const torches = G.builds.filter(t => t.type === 'torch' && t.built && !t.ruined);
+        const hungry = torches.filter(t => net.reach.has(t.id) && (t.fuel || 0) < LAMP_LOW).length;
+        const cut = torches.filter(t => !net.reach.has(t.id)).length;
+        inner += `<div class="srow"><span>On the chain</span><b>${net.reach.size} brazier${net.reach.size === 1 ? '' : 's'}${hungry ? ` · ${hungry} hungry` : ''}</b></div>`;
+        if (cut) inner += `<div class="sdesc" style="color:var(--bad)">${cut} cut off beyond a cold link — feed the gap yourself.</div>`;
+        if (!torches.length) inner += `<div class="sdesc">No braziers yet. Nothing to tend.</div>`;
       }
       if (b.type === 'garrison') {
         inner += `<div class="srow"><span>Trained as</span><b>${b.troop === 'scout' ? 'scouts — sparks in the dark' : 'archers — death at a distance'}</b></div>`;
@@ -1043,6 +1081,19 @@ function drawBuildingArt(b, now) {
       for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(px + 4.5 + i * 3.4, py + 6.5); ctx.lineTo(px + 5.5 + i * 3.4, py + 11); ctx.stroke(); }
       break;
     }
+    case 'lamplighter': {
+      // a woodpile and a tall hooked post with a lantern that never goes out
+      ctx.fillStyle = '#5d4630';
+      for (let i = 0; i < 3; i++) ctx.fillRect(px + 1.5, py + 12.5 - i * 2.2, 7 - i * 1.6, 1.8);
+      ctx.strokeStyle = '#54401f'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(px + 11.5, py + 15); ctx.lineTo(px + 11.5, py + 2); ctx.lineTo(px + 14, py + 2); ctx.stroke();
+      const lg = 0.75 + Math.sin(now / 260 + h) * 0.2;
+      ctx.fillStyle = `rgba(255,200,100,${0.3 * lg})`;
+      ctx.beginPath(); ctx.arc(px + 14, py + 5, 3.4, 0, 7); ctx.fill();
+      ctx.fillStyle = '#3a3128'; ctx.fillRect(px + 12.8, py + 3, 2.4, 3.6);
+      ctx.fillStyle = `rgba(255,220,140,${lg})`; ctx.fillRect(px + 13.3, py + 3.8, 1.4, 2);
+      break;
+    }
     case 'garrison': {
       // squared timber and stone, arrow slits, a quiver by the door
       ctx.fillStyle = ['#8a5050', '#824a4e', '#915454'][h % 3];
@@ -1089,7 +1140,7 @@ function drawVillager(v, now) {
 
   const bodyC = isMilitia(v) ? '#c98a8a'
     : v.injured > G.day ? '#9a8d80'
-    : jobT ? { woodcutter: '#caa468', forager: '#9db877', fisher: '#8aaec4', hunter: '#b0a06e', farm: '#d8c47a', quarry: '#aab2bc', delver: '#b394c4', kiln: '#d09a72', watch: '#c98a8a' }[jobT] || '#e3d2a8'
+    : jobT ? { woodcutter: '#caa468', forager: '#9db877', fisher: '#8aaec4', hunter: '#b0a06e', farm: '#d8c47a', quarry: '#aab2bc', delver: '#b394c4', kiln: '#d09a72', watch: '#c98a8a', lamplighter: '#e0b864', lookout: '#a89c80' }[jobT] || '#e3d2a8'
     : child ? '#e8d9a8' : '#b9b39f';
 
   if (pose === 'lie') {
@@ -1200,6 +1251,20 @@ function drawVillager(v, now) {
       ctx.beginPath(); ctx.arc(bx + 2.9, by - 4, 1 * fl2, 0, 7); ctx.fill();
     }
   }
+  if (jobT === 'lamplighter' && !child && v.state !== 'sleep') {
+    // a hooded lantern on a pole — and, on the way out, an armful of wood
+    ctx.strokeStyle = '#54401f'; ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.moveTo(bx + 1.4, by + 1.5); ctx.lineTo(bx + 2.6, by - 4); ctx.stroke();
+    const lf = 1 + Math.sin(now / 120 + v.id) * 0.2;
+    ctx.fillStyle = 'rgba(255,200,100,0.35)';
+    ctx.beginPath(); ctx.arc(bx + 2.8, by - 3.4, 2 * lf, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,225,150,0.95)';
+    ctx.fillRect(bx + 2.2, by - 4, 1.2, 1.4);
+    if (v.lampWood) {
+      ctx.fillStyle = '#6b4f33';
+      ctx.fillRect(bx - r * 1.6, by - 1.2, 2.6, 0.9); ctx.fillRect(bx - r * 1.5, by - 0.2, 2.6, 0.9);
+    }
+  }
   if (v.carry && v.carry.got) {
     // the day's kill over the shoulder
     ctx.fillStyle = '#7a5a40';
@@ -1307,10 +1372,13 @@ function draw() {
     const dx = x - HX, dy = y - HY;
     if (dx * dx + dy * dy <= R * R) return true;
     for (const t of TORCHES) {
-      if ((t.fuel || 0) <= 0 || t.ruined) continue;
+      const tr = torchAnim.get(t.id) || 0;
+      if (tr <= 0.05) continue;
       const a = x - t.x, b = y - t.y;
-      if (a * a + b * b <= TORCH_R * TORCH_R) return true;
+      if (a * a + b * b <= tr * tr) return true;
     }
+    // the ground under a brazier still standing is always seen, lit or cold
+    for (const t of TORCHES) if (t.x === x && t.y === y) return true;
     return false;
   };
 
@@ -1511,9 +1579,25 @@ function draw() {
   ctx.arc((HX + 0.5) * TILE, (HY + 0.5) * TILE, (R + 0.45) * TILE, 0, 7);
   ctx.stroke();
   for (const t of TORCHES) {
-    if ((t.fuel || 0) <= 0 || t.ruined) continue;
-    ctx.strokeStyle = 'rgba(240,170,80,0.09)';
-    ctx.beginPath(); ctx.arc((t.x + 0.5) * TILE, (t.y + 0.5) * TILE, TORCH_R * TILE, 0, 7); ctx.stroke();
+    const tr = torchAnim.get(t.id) || 0;
+    if (tr <= 0.05) continue;
+    ctx.strokeStyle = 'rgba(240,170,80,0.12)';         // the same rim the Hearth wears
+    ctx.beginPath(); ctx.arc((t.x + 0.5) * TILE, (t.y + 0.5) * TILE, (tr + 0.45) * TILE, 0, 7); ctx.stroke();
+  }
+
+  // the chain of light: shown while placing a brazier or looking at one (or at the post)
+  const net = TORCHES.length ? brazierNetwork() : null;
+  const selB = selected && selected.kind === 'build' ? byId(selected.id) : null;
+  if (net && (buildMode === 'torch' || buildMode === 'lamplighter' || (selB && (selB.type === 'torch' || selB.type === 'lamplighter')))) {
+    ctx.lineWidth = 1.2; ctx.setLineDash([3, 3]);
+    for (const t of TORCHES) {
+      if (t.ruined) continue;
+      const p = net.parent.get(t.id);
+      if (!p) continue;
+      ctx.strokeStyle = net.linked.has(t.id) ? 'rgba(255,200,110,0.55)' : 'rgba(160,150,140,0.45)';
+      ctx.beginPath(); ctx.moveTo((p[0] + 0.5) * TILE, (p[1] + 0.5) * TILE); ctx.lineTo((t.x + 0.5) * TILE, (t.y + 0.5) * TILE); ctx.stroke();
+    }
+    ctx.setLineDash([]);
   }
 
   // buildings
@@ -1570,6 +1654,15 @@ function draw() {
       const tf = b.fuel || 0;
       if (tf > 0) {
         const fl = (0.5 + 0.5 * Math.min(1, tf / 24)) * (1 + Math.sin(now / 110 + b.x) * 0.25);
+        // the Hearth's own blaze, in miniature — its size is the fuel gauge
+        const power = 0.25 + 0.75 * Math.min(1, tf / 24);
+        const rad = 9 * power * (1 + Math.sin(now / 130 + b.id) * 0.08) + 3;
+        const bg2 = ctx.createRadialGradient(px + 8.2, py + 4, 0.5, px + 8.2, py + 4, rad);
+        bg2.addColorStop(0, `rgba(255,210,120,${0.9 * power})`);
+        bg2.addColorStop(0.4, `rgba(240,140,50,${0.45 * power})`);
+        bg2.addColorStop(1, 'rgba(240,140,50,0)');
+        ctx.fillStyle = bg2;
+        ctx.beginPath(); ctx.arc(px + 8.2, py + 4, rad, 0, 7); ctx.fill();
         ctx.fillStyle = 'rgba(255,180,80,0.9)';
         ctx.beginPath(); ctx.arc(px + 8.2, py + 4, 2.6 * fl, 0, 7); ctx.fill();
         ctx.fillStyle = 'rgba(255,230,150,0.9)';
@@ -1591,6 +1684,7 @@ function draw() {
       if (!b.built) icon = '🔨';
       else if (b.halt) icon = '🚫';
       else if (b.type === 'farm' && b.phase === 'harvest') icon = '🌾';
+      else if (b.type === 'torch' && net && !net.reach.has(b.id)) icon = '⛓️';
       else if (slotsOf(b) && workplaceViable(b) && !G.villagers.some(v => v.job === b.id) && (b.maxCrew == null || b.maxCrew > 0)) icon = '❗';
       else if (GATHER_KINDS[b.type] && !workplaceViable(b)) icon = '💤';
       if (icon) {
@@ -1792,23 +1886,76 @@ function draw() {
 
   ctx.restore();
 
-  // darkness + warmth in screen space
-  const hx = (HX + 0.5) * TILE * cam.z + cam.x;
-  const hy = (HY + 0.5) * TILE * cam.z + cam.y;
-  const rr = (R + 0.5) * TILE * cam.z;
+  // darkness + warmth in screen space: one dark veil, and every flame — the Hearth
+  // or a brazier — burns the same soft hole through it and pools the same warmth
   const na = nightAlpha();
-  const flick = 1 + Math.sin(now / 300) * 0.008 + Math.sin(now / 97) * 0.005;
-  let g = ctx.createRadialGradient(hx, hy, rr * 0.45, hx, hy, rr * flick);
-  g.addColorStop(0, `rgba(7,9,13,${0.06 + na * 0.18})`);
-  g.addColorStop(0.82, `rgba(7,9,13,${0.2 + na * 0.25})`);
-  g.addColorStop(1, 'rgba(7,9,13,0.96)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, cw, ch);
-  g = ctx.createRadialGradient(hx, hy, 0, hx, hy, rr * 0.55);
-  g.addColorStop(0, `rgba(255,170,70,${0.08 + (G.fire.lit ? 0.06 * G.fire.fuel / FUEL_MAX : 0)})`);
-  g.addColorStop(1, 'rgba(255,170,70,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, cw, ch);
+  const lights = [{ x: HX, y: HY, r: R, warm: G.fire.lit ? G.fire.fuel / FUEL_MAX : 0, ph: 0 }];
+  for (const t of TORCHES) {
+    const tr = torchAnim.get(t.id) || 0;
+    if (tr > 0.05) lights.push({ x: t.x, y: t.y, r: tr, warm: Math.min(1, (t.fuel || 0) / 24), ph: t.id });
+  }
+  // placing a brazier: show the circle it will light before it is raised
+  if (buildMode === 'torch' && !modalOpen) {
+    const [wx, wy] = toWorld(mouse.x, mouse.y);
+    const gx = Math.floor(wx), gy = Math.floor(wy);
+    if (gx >= 0 && gy >= 0 && gx < W && gy < H && placeInfo('torch', gx, gy).ok)
+      lights.push({ x: gx, y: gy, r: TORCH_R, warm: 0, ph: 0, ghost: true });
+  }
+  if (darkCv.width !== canvas.width || darkCv.height !== canvas.height) {
+    darkCv.width = canvas.width; darkCv.height = canvas.height;
+  }
+  darkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  darkCtx.globalCompositeOperation = 'source-over';
+  darkCtx.clearRect(0, 0, cw, ch);
+  darkCtx.fillStyle = 'rgba(7,9,13,0.96)';
+  darkCtx.fillRect(0, 0, cw, ch);
+  darkCtx.globalCompositeOperation = 'destination-out';
+  // erasing alpha a from the 0.96 veil leaves 0.96·(1−a): solve for the shade we want left
+  const cut = left => Math.max(0, 1 - left / 0.96);
+  for (const L of lights) {
+    const sx = (L.x + 0.5) * TILE * cam.z + cam.x, sy = (L.y + 0.5) * TILE * cam.z + cam.y;
+    const rr = (L.r + 0.5) * TILE * cam.z;
+    if (sx + rr < 0 || sy + rr < 0 || sx - rr > cw || sy - rr > ch) continue;
+    const flick = 1 + Math.sin(now / 300 + L.ph) * 0.008 + Math.sin(now / 97 + L.ph * 1.7) * 0.005;
+    const k = L.ghost ? 0.45 : 1;                     // the preview is only a promise of light
+    const g = darkCtx.createRadialGradient(sx, sy, rr * 0.45, sx, sy, rr * flick);
+    g.addColorStop(0, `rgba(0,0,0,${cut(0.06 + na * 0.18) * k})`);
+    g.addColorStop(0.82, `rgba(0,0,0,${cut(0.2 + na * 0.25) * k})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    darkCtx.fillStyle = g;
+    darkCtx.beginPath(); darkCtx.arc(sx, sy, rr * flick, 0, 7); darkCtx.fill();
+  }
+  ctx.drawImage(darkCv, 0, 0, cw, ch);
+  for (const L of lights) {
+    if (L.ghost) continue;
+    const sx = (L.x + 0.5) * TILE * cam.z + cam.x, sy = (L.y + 0.5) * TILE * cam.z + cam.y;
+    const rr = (L.r + 0.5) * TILE * cam.z;
+    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rr * 0.55);
+    g.addColorStop(0, `rgba(255,170,70,${0.08 + 0.06 * L.warm})`);
+    g.addColorStop(1, 'rgba(255,170,70,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(sx, sy, rr * 0.55, 0, 7); ctx.fill();
+  }
+  // a warned raid: red chevrons on the rim of the light, pointing in from where they will come
+  if (G.raid && G.raid.warned && !G.raid.spawned) {
+    const hx = (HX + 0.5) * TILE * cam.z + cam.x, hy = (HY + 0.5) * TILE * cam.z + cam.y;
+    const pulseA = 0.45 + 0.4 * Math.sin(now / 260);
+    const spread = G.raid.warned > 1 ? 0.35 : 0.6;               // the dog knows the side, not the spot
+    const sz = 7 * clamp(cam.z, 0.8, 2);
+    ctx.strokeStyle = `rgba(224,90,70,${pulseA * 0.5})`; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(hx, hy, (R + 0.6) * TILE * cam.z, G.raid.ang - spread, G.raid.ang + spread); ctx.stroke();
+    ctx.fillStyle = `rgba(240,100,80,${pulseA})`;
+    for (const off of [-spread * 0.6, 0, spread * 0.6]) {
+      const a = G.raid.ang + off;
+      for (const k of [0, 1]) {
+        const d = (R + 2.2 + k * 1.3 + ((now / 900) % 1) * -0.8) * TILE * cam.z;
+        const cx3 = hx + Math.cos(a) * d, cy3 = hy + Math.sin(a) * d;
+        ctx.save(); ctx.translate(cx3, cy3); ctx.rotate(a + Math.PI);      // point inward
+        ctx.beginPath(); ctx.moveTo(sz * 0.6, 0); ctx.lineTo(-sz * 0.4, -sz * 0.55); ctx.lineTo(-sz * 0.1, 0); ctx.lineTo(-sz * 0.4, sz * 0.55); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
   if (flakes.length) {
     ctx.fillStyle = 'rgba(235,240,248,0.6)';
     for (const fl of flakes) ctx.fillRect(fl.x, fl.y, fl.s + 0.4, fl.s + 0.4);
@@ -1865,6 +2012,7 @@ function frame(t) {
     if (G && !modalOpen && G.speed > 0) tick(dt / SEC_PER_DAY * G.speed);
     if (G) {
       lightAnim = lerp(lightAnim, effLight(), Math.min(1, dt * 1.6));
+      updateTorchAnim(dt);
       zoomTarget = clamp(zoomTarget, minZoom(), 4);
       if (Math.abs(cam.z - zoomTarget) > 0.0005) {
         const nz = lerp(cam.z, zoomTarget, Math.min(1, dt * 9));
@@ -1920,6 +2068,9 @@ $('chronbody').addEventListener('click', e => {
   const el = e.target.closest('.entry.loc');
   if (el && G) { focusCam(+el.dataset.x, +el.dataset.y); if (window.innerWidth < 700) $('chronpanel').classList.add('hidden'); }
 });
+$('villagehud').addEventListener('click', e => {
+  if (G && G.raid && e.target.closest('.raidrow')) { const [x, y] = raidEdge(); focusCam(x, y); }
+});
 $('bubble').addEventListener('click', e => {
   const tr = e.target.dataset && e.target.dataset.trade;
   if (tr && G) doTrade(tr, e.target.dataset.dir);
@@ -1939,6 +2090,7 @@ function resetViewState() {
 function afterLoad() {
   resetViewState();
   buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
+  snapTorchAnim();
   // a choice left open when the page closed is offered again, not lost forever
   if (G.hearth.level >= 4 && !G.form) chooseForm();
   if (G.giftPending) showGiftModal();

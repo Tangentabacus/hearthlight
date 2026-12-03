@@ -58,17 +58,18 @@ const BUILDS = {
   farm:       { name: 'Farm',              emoji: '🌾', cost: { wood: 12 },            slots: 4, unlock: 2, color: '#8a7a30', work: 2.5, desc: 'Break ground, sow, wait, reap. The field sets the schedule.' },
   storehouse: { name: 'Storehouse',        emoji: '📦', cost: { wood: 22 },            slots: 0, unlock: 2, color: '#5d5d6e', work: 3,   desc: 'Room to keep more than you need — for a while.' },
   delver:     { name: "Delvers' Camp",     emoji: '🏮', cost: { wood: 25 },            slots: 2, unlock: 2, color: '#7a5a85', work: 2.5, near: 'ruin', desc: 'Old places hold old fire. And older things.' },
-  lookout:    { name: 'Lookout Tower',     emoji: '🔭', cost: { wood: 12 },            slots: 1, unlock: 2, color: '#6a6048', work: 2,   desc: 'No flame — just a long ladder and younger eyes. Sees far into the dark; protects nothing.' },
+  lookout:    { name: 'Lookout Tower',     emoji: '🔭', cost: { wood: 12 },            slots: 1, unlock: 2, color: '#6a6048', work: 2,   desc: 'No flame — just a long ladder and younger eyes. Sees far into the dark, and sees a raid gathering a full day before it comes. Protects nothing.' },
   muster:     { name: 'Muster Green',      emoji: '🪤', cost: { wood: 10 },            slots: 2, unlock: 2, color: '#7a6048', work: 1.5, desc: 'Clubs and courage. Militia guard what is being hurt — they do not go looking.' },
   quarry:     { name: 'Quarry',            emoji: '⛏️', cost: { wood: 16 },            slots: 2, unlock: 3, color: '#707a85', work: 2.5, near: 'stone', desc: 'Stone, for those willing to break it loose.' },
   watch:      { name: 'Watch Post',        emoji: '🛡️', cost: { wood: 15, stone: 5 },  slots: 2, unlock: 3, color: '#8a4040', work: 2.5, desc: 'Soldiers. They hunt the things in the dark, and they do not stop at the light\'s edge.' },
   garrison:   { name: 'Garrison',          emoji: '🏹', cost: { wood: 30, stone: 15 }, slots: 3, unlock: 5, color: '#8a5050', work: 3.5, desc: 'Bows for keeping the dark at arm\'s length — or scouts, with a captive spark, for walking into it.' },
-  torch:      { name: 'Brazier',           emoji: '🔆', cost: { wood: 8, ember: 1 },   slots: 0, unlock: 3, color: '#a06a2a', work: 1,   desc: 'A captive spark — light, planted where you need it.' },
+  torch:      { name: 'Brazier',           emoji: '🔆', cost: { wood: 8, ember: 1 },   slots: 0, unlock: 3, color: '#a06a2a', work: 1,   desc: 'A captive spark — light, planted where you need it. Chain them outward, each in the last one\'s light.' },
+  lamplighter:{ name: "Lamplighter's Post", emoji: '🪔', cost: { wood: 10 },           slots: 1, unlock: 3, color: '#a08040', work: 1.5, desc: 'Someone to walk the chain of braziers with an armful of wood — even at night. They can only walk where it is lit.' },
   palisade:   { name: 'Palisade',          emoji: '🛑', cost: { wood: 4 },             slots: 0, unlock: 3, color: '#5a4628', work: 0.8, desc: 'Sharpened logs. The dark must walk around.' },
   kiln:       { name: 'Ember Kiln',        emoji: '🔥', cost: { wood: 20, stone: 12 }, slots: 1, unlock: 4, color: '#9a4a30', work: 3,   desc: 'Wood in. Something brighter out. Slowly.' },
   shrine:     { name: 'Shrine of Sparks',  emoji: '🕯️', cost: { wood: 10, stone: 25 }, slots: 0, unlock: 4, color: '#a08a40', work: 3,   desc: 'A small comfort against the dark.' },
 };
-const JOB_TYPES = ['forager', 'woodcutter', 'fisher', 'hunter', 'farm', 'quarry', 'delver', 'watch', 'kiln', 'lookout', 'muster', 'garrison'];
+const JOB_TYPES = ['forager', 'woodcutter', 'fisher', 'hunter', 'farm', 'quarry', 'delver', 'watch', 'kiln', 'lookout', 'muster', 'garrison', 'lamplighter'];
 const B_HP = 6;                       // every building can take six blows
 /* three things hunt in the dark, in rising order of nightmare */
 const MONSTER_TYPES = {
@@ -148,6 +149,8 @@ const LORE = {
   'monster-loss': { t: 'And So Can We',       x: 'The dark took someone. Taken, or collected — no one says the second word aloud. Keep the fire high, or keep spears between it and your people.' },
   'raid':         { t: 'Ransacked',           x: 'They came into the light and broke what we built — methodically, like an inspection. Walls, watchposts, and bright braziers turn them aside.' },
   'torchlight':   { t: 'Carried Flame',       x: 'A spark of the Hearth, set in a brazier, makes its own small day. Light can be planted — and the village can follow it outward.' },
+  'lamplighter':  { t: 'The Chain of Light',  x: 'A lamplighter walks the braziers with an armful of wood, out along the light and back, day or night. But they walk only where it is lit: let one link go cold and every brazier beyond it is cut off — out of reach until you feed the gap with your own hands.' },
+  'raids':        { t: 'They Come in Packs',  x: 'Some nights the dark does not trickle in — it comes in a body, from one side, like a search party working a grid. A manned lookout or a scout sees them gathering a full day out; a village animal smells them at dusk. Warned, your soldiers muster on that side. Walls and braziers there buy the rest.' },
   'relics':       { t: 'Relics',              x: 'The ones who came before left more than ruins. The trader sometimes carries such things under oilcloth, priced like he can smell your purse.' },
   'trader':       { t: 'The Trader',          x: 'A wagon crosses the dark with a lantern swinging. It pays coin for surplus, sells what the forest will not give, and leaves by a different road than it came.' },
   'coins':        { t: 'Coin',                x: 'Coin does not rot, does not burn, and feeds no one. But the trader honours it.' },
@@ -270,13 +273,75 @@ function feedBrazier(b) {
   G.flow.woodOut = (G.flow.woodOut || 0) + 5;
   b.fuel = Math.min(30, (b.fuel || 0) + 14);
   b.outLogged = false;
-  if (!G.flags.fedBrazier) { G.flags.fedBrazier = true; log('✦ A brazier is a small hearth with the same appetite. It guards nothing once it goes dark — someone must keep walking out to feed it. That someone is you.', 'disc', [b.x, b.y]); }
+  if (!G.flags.fedBrazier) { G.flags.fedBrazier = true; log('✦ A brazier is a small hearth with the same appetite. It guards nothing once it goes dark — someone must keep walking out to feed it. You, or a lamplighter, if the chain of light reaches that far.', 'disc', [b.x, b.y]); }
   sfx('whoosh');
   uiDirty = true;
   return true;
 }
+/* the chain of light: which braziers can be reached from the Hearth walking only in light.
+   reach = a lamplighter can get there (lit or cold); linked = lit, so it carries the chain
+   onward; parent = the flame whose light it stands in */
+function brazierNetwork() {
+  const reach = new Set(), linked = new Set(), parent = new Map();
+  const srcs = [[HX, HY, effLight()]];
+  const torches = G.builds.filter(b => b.type === 'torch' && b.built && !b.ruined);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const t of torches) {
+      if (reach.has(t.id)) continue;
+      const src = srcs.find(([sx, sy, r]) => (t.x - sx) ** 2 + (t.y - sy) ** 2 <= r * r);
+      if (!src) continue;
+      reach.add(t.id); parent.set(t.id, [src[0], src[1]]);
+      if ((t.fuel || 0) > 0) { linked.add(t.id); srcs.push([t.x, t.y, TORCH_R]); }
+      grew = true;
+    }
+  }
+  return { reach, linked, parent };
+}
+const LAMP_LOW = 16;                       // a lamplighter walks out to anything burning lower than this
+/* the lamplighter's round: wood from the post, out along the light, into the brazier, home */
+function lampStep(v, post, dtDays, speed) {
+  const net = brazierNetwork();
+  let t = v.lampFor != null ? byId(v.lampFor) : null;
+  if (!t || t.ruined || !t.built || !net.reach.has(t.id) || (t.fuel || 0) > 24) {
+    t = null;
+    let best = LAMP_LOW;
+    for (const b of G.builds) {
+      if (b.type !== 'torch' || !b.built || b.ruined || !net.reach.has(b.id)) continue;
+      if ((b.fuel || 0) >= best) continue;
+      if (G.villagers.some(o => o !== v && o.lampFor === b.id)) continue;   // someone's already on it
+      best = b.fuel || 0; t = b;
+    }
+    v.lampFor = t ? t.id : null;
+  }
+  if (!t) return false;                    // every flame on the chain is fed: an ordinary day
+  if (!v.lampWood) {
+    if (G.res.wood < 5) { v.lampFor = null; return false; }
+    setDest(v, post.x + 0.5, post.y + 0.4);
+    if (follow(v, dtDays, speed, true)) {
+      G.res.wood -= 5;
+      G.flow.woodOut = (G.flow.woodOut || 0) + 5;
+      v.lampWood = 5;
+    }
+    v.state = 'walk';
+    return true;
+  }
+  setDest(v, t.x + 0.5, t.y + 0.5);
+  if (follow(v, dtDays, speed, true)) {
+    const wasCold = (t.fuel || 0) <= 0;
+    t.fuel = Math.min(30, (t.fuel || 0) + 14);
+    t.outLogged = false;
+    v.lampWood = 0; v.lampFor = null;
+    v.state = 'lamps';
+    if (wasCold) log(`🪔 ${v.name} ${v.family} relights a cold brazier. The chain holds.`, '', [t.x, t.y]);
+    if (!G.flags.lamplit) { G.flags.lamplit = true; discover('lamplighter', [t.x, t.y]); }
+  } else v.state = 'walk';
+  return true;
+}
 function ruinBuilding(b) {
   b.ruined = true; b.ruinedAt = G.day; b.hp = 0;
+  G.ruinCount = (G.ruinCount || 0) + 1;
   for (const v of G.villagers) if (v.job === b.id) { v.job = null; v.equipped = false; }
   G.homesDirty = true;
   log(`💥 The ${BUILDS[b.type].name} comes down — a smoulder of beams and sparks. It can be raised again on the same ground, quickly, for half the timber.`, 'death', [b.x, b.y]);
@@ -686,6 +751,7 @@ function kill(v, reason, loreId) {
   log(`⚰️ ${v.name} ${v.family} ${reason}. The village mourns.`, 'death', [Math.floor(v.x), Math.floor(v.y)]);
   discover(loreId || 'first-death');
   G.mourning = G.day + 5;
+  G.deathCount = (G.deathCount || 0) + 1;
   if (G.leader && G.leader.id === v.id) { G.leader = null; G.electionDue = G.day + 4; }
   G.homesDirty = true;
   sfx('bell');
@@ -751,6 +817,7 @@ function workplaceViable(b) {
   if (b.ruined) return false;                // rubble employs no one
   if (!b.built) return true;                 // sites always want hands
   if (b.type === 'farm') return ['till', 'sow', 'harvest'].includes(b.phase);   // a growing field needs no one
+  if (b.type === 'lamplighter') return G.builds.some(t => t.type === 'torch' && t.built && !t.ruined);
   const kinds = GATHER_KINDS[b.type];
   if (!kinds) return true;
   return findGatherTile(b, kinds) != null;
@@ -782,7 +849,11 @@ function assignJobs() {
     kiln: 0.8, delver: 0.95, quarry: 0.9,
     lookout: 1 + Math.min(0.7, Math.max(0, yearNum() - 2) * 0.06),
     muster: needSpears * 0.95, watch: needSpears, garrison: needSpears * 1.05,
+    // a hungry brazier on the chain makes the post urgent; a fed chain makes it a quiet one
+    lamplighter: G.builds.some(t => t.type === 'torch' && t.built && !t.ruined && (t.fuel || 0) < LAMP_LOW) ? 1.35 : 0.6,
   };
+  // a warned village staffs its lookouts and watch before the night comes
+  if (G.raid && G.raid.warned && !G.raid.spawned) { baseUrg.watch += 0.5; baseUrg.garrison += 0.5; baseUrg.muster += 0.3; }
   if (G.leader && G.leader.focus === 'warden') baseUrg.watch += 0.4;
   // the queue of posts: one slot per building per tier, so crews spread thin before doubling up
   const units = [];
@@ -824,6 +895,13 @@ function assignJobs() {
       G.jobChangesToday = (G.jobChangesToday || 0) + 1;
       if (bestD > 16) discover('commute');
     }
+  }
+  // a lamplighter taken off the round puts the armful back on the pile
+  for (const v of G.villagers) {
+    if (!v.lampWood && v.lampFor == null) continue;
+    if (v.job != null && byId(v.job)?.type === 'lamplighter') continue;
+    if (v.lampWood) G.res.wood += v.lampWood;
+    v.lampWood = 0; v.lampFor = null;
   }
 }
 
@@ -902,6 +980,12 @@ function updateVillager(v, dtDays) {
       v.state = follow(v, dtDays, speed * 1.25, false) ? 'huddle' : 'flee';
       return;
     }
+  }
+
+  // lamplighters keep the chain fed at any hour but the morning one
+  if (v.job != null && ph !== 'morning' && canWork(v) && !tendingNow(v)) {
+    const jb = byId(v.job);
+    if (jb && jb.type === 'lamplighter' && jb.built && !jb.ruined && !jb.halt && lampStep(v, jb, dtDays, speed)) return;
   }
 
   // the odd soul is up and about at strange hours
@@ -1082,13 +1166,19 @@ function martialStep(v, role, dtDays, speed) {
   }
   v.engaged = false;
   // no quarry: militia hold the green; soldiers and archers walk the rim
+  // warned of a raid, they muster on that side from the evening before it comes
+  const R = G.raid;
+  const raidSide = R && R.warned && G.day > R.at - 0.6 ? R.ang : null;
   v.wait -= dtDays;
   if (v.wait <= 0 || v.dx == null) {
     v.wait = 0.08 + Math.random() * 0.1;
     if (role === 'militia') {
-      setDest(v, HX + 0.5 + (Math.random() - 0.5) * 7, HY + 0.5 + (Math.random() - 0.5) * 7);
+      // militia stay home — but a warned green stands on the threatened side of it
+      const ox = raidSide != null ? Math.cos(raidSide) * effLight() * 0.45 : 0;
+      const oy = raidSide != null ? Math.sin(raidSide) * effLight() * 0.45 : 0;
+      setDest(v, HX + 0.5 + ox + (Math.random() - 0.5) * 7, HY + 0.5 + oy + (Math.random() - 0.5) * 7);
     } else {
-      const ang = Math.atan2(b.y - HY, b.x - HX) + (Math.random() - 0.5) * 1.2;
+      const ang = (raidSide != null ? raidSide : Math.atan2(b.y - HY, b.x - HX)) + (Math.random() - 0.5) * (raidSide != null ? 0.6 : 1.2);
       const r = effLight() - 1.5;
       setDest(v, clamp(HX + 0.5 + Math.cos(ang) * r, 1, W - 2), clamp(HY + 0.5 + Math.sin(ang) * r, 1, H - 2), { dark: true });
     }
@@ -1131,6 +1221,7 @@ function freshThought(v) {
       delver: 'It is old down there. Old and warm.',
       kiln: 'Smoke in my eyes, sparks in my pocket.',
       watch: 'Nothing on the treeline. Good. Keep it that way.',
+      lamplighter: 'Out along the light, feed the flame, back again. The dark waits one step off the path.',
     };
     if (lines[t]) opts.push(lines[t]);
     const quips = {
@@ -1143,6 +1234,7 @@ function freshThought(v) {
       delver: 'Found a spoon down there older than the village. I kept the spoon. Tell no one.',
       kiln: 'My eyebrows will grow back. They always do.',
       watch: 'Saw a terrifying shape in the treeline. It was a bush. I will be telling everyone it was a monster.',
+      lamplighter: 'I have named every brazier. The one by the stones is called Gerald. Gerald is my favourite.',
     };
     if (quips[t] && (v.id + Math.floor(G.day)) % 3 === 0) opts.push(quips[t]);
     if ((v.apt[t] || 1) > 1.15) opts.push('My hands know this work better than I do.');
@@ -1152,6 +1244,8 @@ function freshThought(v) {
     opts.push('I have inspected every cloud twice. Excellent clouds. No notes.');
   }
   if (v.state === 'resting' || v.state === 'play') opts.push(v.age < ADULT_AGE ? 'I found a beetle! It is my beetle now.' : 'Lying in the grass is also a job, if you squint.');
+  if (v.lampFor != null) opts.push(v.lampWood ? 'Wood under my arm, a cold brazier ahead. Walk in the light.' : 'One of the braziers is guttering. I can feel it from here.');
+  if (G.raid && G.raid.warned && !G.raid.spawned) opts.push(`They are gathering to the ${raidDir()}. Everyone keeps looking that way.`);
   if (v.state === 'gather') opts.push('The fire is warm. The dark is far. This is enough.');
   if (v.state === 'sleep') opts.push('...');
   if (v.spouse != null && Math.random() < 0.5) {
@@ -1475,28 +1569,97 @@ function monsterTypeForYear() {
   return r < 0.4 ? 'skitter' : r < 0.75 ? 'breaker' : 'hulk';
 }
 function monsterPressure() {
-  let p = 0.2 * (1 - G.fire.fuel / FUEL_MAX) + Math.min(0.55, yearNum() * 0.045);
+  // the yearly swell is gentler than it was: most of the dark's strength now arrives as raids
+  let p = 0.2 * (1 - G.fire.fuel / FUEL_MAX) + Math.min(0.4, yearNum() * 0.032);
   if (!G.fire.lit) p += 1.5;
   if (evActive('howling')) p += 0.5;
   if (yearNum() >= 20) p += 2.5;          // the search is funded forever
   return p;
 }
-function spawnMonster(forceType) {
+function spawnMonster(forceType, opt) {
+  opt = opt || {};
   const type = forceType || monsterTypeForYear();
   const def = MONSTER_TYPES[type];
-  const a = Math.random() * Math.PI * 2;
-  const r = effLight() + 3 + Math.random() * 5;
+  const a = opt.ang != null ? opt.ang : Math.random() * Math.PI * 2;
+  const r = effLight() + (opt.raid != null ? 6 + Math.random() * 4 : 3 + Math.random() * 5);
   const m = {
     type, hp: def.hp + (yearNum() >= 20 ? 2 : 0),
     x: clamp(HX + 0.5 + Math.cos(a) * r, 1, W - 2),
     y: clamp(HY + 0.5 + Math.sin(a) * r, 1, H - 2),
     fleeing: false, loot: null, cd: 0, hitFlash: 0, lastHarm: -9,
+    raid: opt.raid != null ? opt.raid : null,
   };
   G.monsters.push(m);
   discover('eyes', [Math.floor(m.x), Math.floor(m.y)]);
   if (type === 'breaker') discover('bolder');
   if (type === 'hulk') log('Something very large is standing at the edge of the light. It is not hurrying. It does not need to.', 'death', [Math.floor(m.x), Math.floor(m.y)]);
-  sfx('growl');
+  if (!opt.quiet) sfx('growl');
+}
+
+/* ---------- raids: the dark comes in force, from one side — and the watchful see it coming ---------- */
+const raidSize = () => Math.round(2 + yearNum() * 0.8 + pop() / 8);
+const raidInterval = () => Math.max(5, 11 - yearNum()) + Math.random() * 4;
+const raidDir = () => dirName(Math.cos(G.raid.ang), Math.sin(G.raid.ang));
+function raidEdge() {
+  const r = effLight() + 1;
+  return [clamp(Math.round(HX + Math.cos(G.raid.ang) * r), 0, W - 1), clamp(Math.round(HY + Math.sin(G.raid.ang) * r), 0, H - 1)];
+}
+function raidWatchers() {
+  const lookout = G.builds.some(b => b.type === 'lookout' && b.built && !b.ruined && !b.halt && G.villagers.some(v => v.job === b.id));
+  const scout = G.villagers.some(v => roleOf(v) === 'scout');
+  return { lookout, scout, full: lookout || scout };
+}
+/* who has seen it? lookouts and scouts see it a day out, size and all; the village animal smells it at dusk */
+function watchRaid() {
+  const R = G.raid;
+  if (!R || R.spawned) return;
+  const w = raidWatchers();
+  if (R.warned < 2 && w.full) {
+    R.warned = 2;
+    const when = G.day < Math.floor(R.at) ? 'tomorrow night' : 'tonight';
+    log(`🔭 ${w.lookout ? 'A shout from the lookout' : 'A scout comes running'}: a pack of ${R.size} gathering in the ${raidDir()}. They will come ${when}.`, 'death', raidEdge());
+    discover('raids', raidEdge());
+    sfx('bell'); uiDirty = true;
+  } else if (R.warned < 1 && G.pet && G.day >= R.at - 0.3) {
+    R.warned = 1;
+    log(`${G.pet.kind === 'dog' ? '🐕' : '🐈'} ${G.pet.name} will not stop ${G.pet.kind === 'dog' ? 'growling' : 'hissing'} at the ${raidDir()}ern dark. Something is coming — soon, and more than one.`, 'death', raidEdge());
+    discover('raids', raidEdge());
+    sfx('growl'); uiDirty = true;
+  }
+}
+function updateRaid() {
+  const siege = G.siege && !G.siege.done;
+  if (!G.raid) {
+    // raids are planned at dawn and come the following night
+    if (!siege && G.day >= (G.raidNext != null ? G.raidNext : 20) && phase(G.day % 1) === 'morning') {
+      G.raid = { id: nextId++, ang: Math.random() * Math.PI * 2, at: Math.floor(G.day) + 1.92, size: raidSize(), warned: 0, spawned: false };
+    }
+    if (!G.raid) return;
+  }
+  const R = G.raid;
+  watchRaid();
+  if (!R.spawned && G.day >= R.at) {
+    R.spawned = true;
+    R.deaths0 = G.deathCount || 0; R.ruins0 = G.ruinCount || 0;
+    for (let i = 0; i < R.size; i++) spawnMonster(null, { ang: R.ang + (Math.random() - 0.5) * 0.7, raid: R.id, quiet: i > 0 });
+    if (R.warned) log(`⚔️ They come out of the ${raidDir()}, as foretold — ${R.size} of them.`, 'death', raidEdge());
+    else {
+      log(`⚔️ A pack of ${R.size} pours out of the ${raidDir()}ern dark. No one saw them coming.`, 'death', raidEdge());
+      discover('raids', raidEdge());
+    }
+    sfx('bell'); uiDirty = true;
+  } else if (R.spawned && !G.monsters.some(m => m.raid === R.id)) {
+    const deaths = (G.deathCount || 0) - R.deaths0, ruins = (G.ruinCount || 0) - R.ruins0;
+    if (!deaths && !ruins) {
+      log('🛡️ The raid breaks against the village and runs back into the dark. Not one of ours lost, not one wall down. The fire is loud tonight.', 'ember', [HX, HY]);
+      G.triumph = G.day + 3;
+    } else {
+      log(`The raid is over. ${deaths ? `${deaths} of ours ${deaths > 1 ? 'are' : 'is'} gone` : 'No one was lost'}${ruins ? `, ${ruins} building${ruins > 1 ? 's' : ''} broken` : ''}. The village counts what is left.`, 'death', [HX, HY]);
+    }
+    G.raid = null;
+    G.raidNext = G.day + raidInterval();
+    uiDirty = true;
+  }
 }
 function dropLoot(m) {
   if (!m.loot) return;
@@ -2127,6 +2290,8 @@ function updateHappiness() {
   if (evActive('howling')) h -= 6;
   if (G.monsters.length) h -= 4;
   if (G.day < (G.mourning || 0)) h -= 8;
+  if (G.day < (G.triumph || 0)) h += 6;                         // a raid thrown back
+  if (G.raid && G.raid.warned && !G.raid.spawned) h -= 3;      // dread, waiting for dusk
   G.happy = clamp(Math.round(h), 0, 100);
 }
 
@@ -2479,6 +2644,7 @@ function tick(dtDays) {
       }
     }
   }
+  updateRaid();
   updateMonsters(dtDays);
   updateTrader(dtDays);
   updatePet(dtDays);
@@ -2576,6 +2742,8 @@ function deserialize(raw) {
   G.seen = G.seen || { stone: G.res.stone > 0, ember: G.res.ember > 0 || G.hearth.level > 1, coin: G.res.coin > 0 };
   if (G.flags.electionOpen) G.flags.electionOpen = false;
   if (!G.wear || G.wear.length !== W * H) G.wear = new Array(W * H).fill(0);
+  // crafts added since the save was made: everyone starts as a plain hand at them
+  for (const v of G.villagers) { v.apt = v.apt || {}; for (const j of JOB_TYPES) if (v.apt[j] == null) v.apt[j] = 1; }
   // older saves predate fuel, hit points and monster breeds
   for (const b of G.builds) {
     if (b.built && b.hp == null) b.hp = B_HP;
