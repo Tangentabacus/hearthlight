@@ -939,7 +939,8 @@ function snowAmount() {
 }
 function nightAlpha() {
   const f = G.day % 1;
-  return clamp((Math.cos((f - 0.5) * Math.PI * 2) + 1) / 2 * 1.4 - 0.2, 0, 1);
+  // 1 at midnight, 0 at noon (it used to be the other way round: lit windows at midday, crickets at noon)
+  return clamp((Math.cos(f * Math.PI * 2) + 1) / 2 * 1.4 - 0.2, 0, 1);
 }
 
 /* each building type has its own silhouette; the hash varies the shade */
@@ -957,6 +958,10 @@ function drawBuildingArt(b, now) {
       ctx.fillStyle = '#3a2c1c'; ctx.fillRect(px + 7, py + 10, 2.6, 5);
       ctx.fillStyle = night ? 'rgba(255,205,110,0.95)' : '#2c2418';
       ctx.fillRect(px + (h % 2 ? 3.5 : 10.5), py + 8.5, 2.2, 2.2);
+      if (night) {                     // a lit window throws a little warm square onto the grass
+        ctx.fillStyle = 'rgba(255,190,100,0.16)';
+        ctx.beginPath(); ctx.ellipse(px + (h % 2 ? 4.6 : 11.6), py + 16.5, 3.2, 1.4, 0, 0, 7); ctx.fill();
+      }
       break;
     }
     case 'woodcutter': {
@@ -1157,23 +1162,27 @@ function drawVillager(v, now) {
   const r = child ? 1.4 : 2.0;
   const jobT = v.job != null && byId(v.job) ? byId(v.job).type : null;
   const working = v.state === 'work' && jobT;
-  const skin = '#e8cfa8';
-  const hairC = elder ? '#cfcabd' : ['#4a3520', '#6b4a26', '#2e2418', '#8a6a3a'][v.id % 4];
+  // shadow thrown by the light that matters; and at the edge of it, a person becomes a silhouette —
+  // never less readable than a shape, never more detailed than the light allows
+  const L = lightAt(v.x, v.y);
+  const vd = Math.max(0.42, L.det);
+  const skin = lit('#e8cfa8', vd);
+  const hairC = lit(elder ? '#cfcabd' : ['#4a3520', '#6b4a26', '#2e2418', '#8a6a3a'][v.id % 4], vd);
 
   let pose = 'stand';
   if (v.state === 'sleep' && v.home == null) pose = 'lie';
   else if (v.state === 'idle' || v.state === 'resting') pose = ['sit', 'lie', 'stand'][(v.id + Math.floor(G.day * 2)) % 3];
 
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.beginPath(); ctx.ellipse(px, py + r + 0.6, r + 0.4, r * 0.5, 0, 0, 7); ctx.fill();
+  castShadow(px, py + r + 0.4, r + 0.3, r * 0.45, L, 0.34);
 
   const bodyC = isMilitia(v) ? '#c98a8a'
     : v.injured > G.day ? '#9a8d80'
     : jobT ? { woodcutter: '#caa468', forager: '#9db877', fisher: '#8aaec4', hunter: '#b0a06e', farm: '#d8c47a', quarry: '#aab2bc', delver: '#b394c4', kiln: '#d09a72', watch: '#c98a8a', lamplighter: '#e0b864', lookout: '#a89c80' }[jobT] || '#e3d2a8'
     : child ? '#e8d9a8' : '#b9b39f';
+  const bodyInk = lit(bodyC, vd);
 
   if (pose === 'lie') {
-    ctx.fillStyle = bodyC;
+    ctx.fillStyle = bodyInk;
     ctx.beginPath(); ctx.ellipse(px, py + 0.6, r * 1.5, r * 0.65, 0, 0, 7); ctx.fill();
     ctx.fillStyle = skin;
     ctx.beginPath(); ctx.arc(px - r * 1.7, py + 0.3, r * 0.5, 0, 7); ctx.fill();
@@ -1189,7 +1198,7 @@ function drawVillager(v, now) {
   const sitDrop = pose === 'sit' ? 1 : 0;
   const bx = px + stride * 0.3, by = py + bob * 0.25 + sitDrop;
 
-  ctx.fillStyle = bodyC;
+  ctx.fillStyle = bodyInk;
   ctx.beginPath(); ctx.ellipse(bx, by, r * (pose === 'sit' ? 1.05 : 0.85), r * (pose === 'sit' ? 0.8 : 1), 0, 0, 7); ctx.fill();
   if (v.pregnant > 0) { ctx.beginPath(); ctx.arc(bx + r * 0.5, by + 0.2, r * 0.5, 0, 7); ctx.fill(); }
   const hy = by - r * (pose === 'sit' ? 0.9 : 1) - r * 0.3;
@@ -1346,13 +1355,7 @@ function drawPet(p, now) {
 
 function drawHearthStructure(px, py, now) {
   const lvl = G.hearth.level;
-  if (lvl >= 2) {
-    ctx.fillStyle = '#4a4a52';
-    for (let i = 0; i < Math.min(10, 4 + lvl); i++) {
-      const a = i / Math.min(10, 4 + lvl) * Math.PI * 2;
-      ctx.fillRect(px + Math.cos(a) * 9 - 1.5, py + Math.sin(a) * 9 - 1.5, 3, 3);
-    }
-  }
+  // (the hearthstones themselves are drawn with the fire, and grow with it)
   if (G.form) {
     const id = G.form.id, t2 = G.form.tier > 1;
     if (id === 'hall') {
@@ -1373,6 +1376,373 @@ function drawHearthStructure(px, py, now) {
     }
   }
 }
+
+/* ============================================================
+   ART — "firelight and ink"
+   The light paints detail; the dark keeps only shapes. Close to a
+   flame, things get colour, a warm rim on the side that faces it and
+   a shadow thrown away from it. Toward the edge they thin to ink
+   silhouettes; past it there is only mist, and now and then, eyes.
+   The ground is a soft wash baked once into a cache — never a grid.
+   ============================================================ */
+const hexRgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const mixRgb = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const css = (c, a) => a == null ? `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})` : `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const INK = [14, 18, 21];                       // the colour of everything the light has not reached
+const _inkMemo = new Map();
+/* a colour as the firelight sees it: k=1 its true colour, k=0 the ink of the dark (memoised, 9 steps) */
+function lit(hex, k) {
+  const q = Math.round(clamp(k, 0, 1) * 8);
+  const key = hex + q;
+  let s = _inkMemo.get(key);
+  if (!s) { s = css(mixRgb(INK, hexRgb(hex), 0.16 + q / 8 * 0.84)); _inkMemo.set(key, s); }
+  return s;
+}
+/* the flames that paint this frame, and how strongly a point is painted by them */
+let artLights = [], artNight = 0, artSun = [0, 0.4];
+const _la = { k: 0, ax: 0, ay: -1, det: 0, sx: 0, sy: 0, rim: 0 };
+function prepArtLights(R) {
+  const fireP = G.fire.lit ? 0.55 + 0.45 * G.fire.fuel / FUEL_MAX : 0.22;
+  artLights = [{ x: HX + 0.5, y: HY + 0.5, r: R, p: fireP }];
+  for (const t of TORCHES) {
+    const tr = torchAnim.get(t.id) || 0;
+    if (tr > 0.05) artLights.push({ x: t.x + 0.5, y: t.y + 0.5, r: tr, p: 0.8 * Math.min(1, 0.4 + (t.fuel || 0) / 24) });
+  }
+  artNight = nightAlpha();
+  // the sun crosses from east to west; its shadows swing with it
+  const f = G.day % 1;
+  artSun = [(f - 0.55) * 1.5, 0.42];
+}
+function lightAt(x, y) {
+  let best = 0, lx = HX + 0.5, ly = HY + 0.5;
+  for (const L of artLights) {
+    const d = Math.hypot(x - L.x, y - L.y);
+    const k = clamp(1.12 - d / (L.r + 0.5), 0, 1) * L.p;
+    if (k > best) { best = k; lx = L.x; ly = L.y; }
+  }
+  const dx = lx - x, dy = ly - y, dd = Math.hypot(dx, dy) || 1;
+  _la.k = best; _la.ax = dx / dd; _la.ay = dy / dd;
+  // detail: how much of the thing the eye is allowed to see
+  _la.det = best > 0.02 ? clamp(best * 1.35 + (1 - artNight) * 0.22, 0, 1) : 0;
+  // shadows: thrown by the sun by day, by the nearest flame by night
+  const n = artNight * Math.min(1, best * 2.2);
+  _la.sx = artSun[0] * (1 - n) - _la.ax * n * 1.1;
+  _la.sy = artSun[1] * (1 - n) - _la.ay * n * 1.1;
+  // the warm rim on the fire-facing side — strongest at night
+  _la.rim = best * (0.12 + 0.6 * artNight);
+  return _la;
+}
+function castShadow(cx, cy, rx, ry, L, a) {
+  ctx.fillStyle = `rgba(4,6,9,${(a || 0.26) * (0.35 + 0.65 * L.det)})`;
+  ctx.beginPath(); ctx.ellipse(cx + L.sx * rx * 0.9, cy + L.sy * ry * 1.4, rx * (1 + Math.abs(L.sx) * 0.5), ry, 0, 0, 7); ctx.fill();
+}
+
+/* ---------- the ground: a painted wash, cached, repainted only where the world changes ---------- */
+const GS = 2;                                    // cache resolution (px per world px)
+const groundCv = document.createElement('canvas');
+const gctx = groundCv.getContext('2d');
+let groundKey = '', groundKinds = null;
+function groundKind(t) {
+  const k = t.t;
+  if (k === 'water') return 'w';
+  if (k === 'tree' || k === 'ancient') return 'f';
+  if (k === 'stone') return 's';
+  if (k === 'road') return 'r';
+  return 'g';
+}
+function groundPalette() {
+  const b = seasonBlend(), st = bstyle();
+  const tq = Math.round(b.t * 5) / 5;
+  const grass = mixRgb(hexRgb(st.grass[b.s]), hexRgb(st.grass[b.next]), tq);
+  const water = hexRgb(st.water);
+  const snow = Math.round(snowAmount() * 5) / 5;
+  const winter = season() === 3;
+  return {
+    g: grass, f: mixRgb(grass, [26, 22, 15], 0.3), s: mixRgb(grass, [64, 64, 66], 0.5), r: [54, 54, 60],
+    w: water, deep: mixRgb(water, [5, 10, 20], 0.45), shallow: mixRgb(water, [96, 116, 104], 0.25), ice: [118, 142, 160],
+    snow, winter, key: `${G.seedStr}|${b.s}|${tq}|${snow}|${winter}`,
+  };
+}
+function groundBase(P, x, y, kind) {
+  if (kind !== 'w') return P[kind];
+  if (P.winter) return P.ice;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const nx = x + dx, ny = y + dy;
+    if (nx >= 0 && ny >= 0 && nx < W && ny < H && groundKinds[idx(nx, ny)] !== 'w') return P.shallow;
+  }
+  return P.deep;
+}
+/* broad, slow variation across the land — the wash is uneven the way real ground is */
+function groundPatch(x, y) {
+  const c = 6, fx = x / c, fy = y / c, ix = Math.floor(fx), iy = Math.floor(fy);
+  const v = (a, b) => (tHash(a * 31 + 7, b * 17 + 3) % 1000) / 1000;
+  const tx = fx - ix, ty = fy - iy, sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+  const n = lerp(lerp(v(ix, iy), v(ix + 1, iy), sx), lerp(v(ix, iy + 1), v(ix + 1, iy + 1), sx), sy);
+  return 0.9 + n * 0.18;
+}
+/* repaint a rectangle of tiles (clipped), letting each tile's blots spill into its neighbours */
+function paintGround(P, rx0, ry0, rx1, ry1) {
+  const g = gctx;
+  g.save();
+  g.setTransform(GS, 0, 0, GS, 0, 0);
+  g.beginPath(); g.rect(rx0 * TILE, ry0 * TILE, (rx1 - rx0) * TILE, (ry1 - ry0) * TILE); g.clip();
+  const ax0 = Math.max(0, rx0 - 1), ay0 = Math.max(0, ry0 - 1), ax1 = Math.min(W, rx1 + 1), ay1 = Math.min(H, ry1 + 1);
+  // 1 · the open land everywhere, as one flat uneven wash
+  for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+    const pl = groundPatch(x, y);
+    g.fillStyle = css(P.g.map(c => Math.min(255, c * pl)));
+    g.fillRect(x * TILE - 0.25, y * TILE - 0.25, TILE + 0.5, TILE + 0.5);
+  }
+  // 1b · then forest floor, stone, road and water laid over it as overlapping rounds —
+  //      a lake or a wood is the union of soft shapes, so its edge is never a staircase
+  const sx0 = Math.max(0, rx0 - 2), sy0 = Math.max(0, ry0 - 2), sx1 = Math.min(W, rx1 + 2), sy1 = Math.min(H, ry1 + 2);
+  for (const layer of ['f', 's', 'r', 'shallow', 'deep']) {
+    for (let y = sy0; y < sy1; y++) for (let x = sx0; x < sx1; x++) {
+      const kind = groundKinds[idx(x, y)];
+      const base = groundBase(P, x, y, kind);
+      // shallows (or winter ice) first, then the deep water inside them
+      const want = layer === 'shallow' ? kind === 'w' && base !== P.deep
+        : layer === 'deep' ? kind === 'w' && base === P.deep
+        : kind === layer;
+      if (!want) continue;
+      const h = tHash(x, y), pl = groundPatch(x, y);
+      // a lone tree or rock gets a small faint patch; only a real wood gets a canopy floor
+      let near = 8, col = base;
+      if (layer === 'f' || layer === 's') {
+        near = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if ((dx || dy) && nx >= 0 && ny >= 0 && nx < W && ny < H && groundKinds[idx(nx, ny)] === layer) near++;
+        }
+        if (near < 3) col = mixRgb(base, P.g, 0.55 - near * 0.15);
+      }
+      g.fillStyle = css(col.map(c => Math.min(255, c * pl)));
+      if (layer === 'r') { g.fillRect(x * TILE, y * TILE, TILE, TILE); continue; }
+      const rr = layer === 'deep' ? 9.5 : near < 3 ? 6 + near * 1.4 : 10.6 + (h % 3) * 0.4;
+      g.beginPath(); g.arc(x * TILE + 8 + ((h >> 2) % 3 - 1) * 0.6, y * TILE + 8 + ((h >> 4) % 3 - 1) * 0.6, rr, 0, 7); g.fill();
+    }
+  }
+  // 2 · soft blots that cross tile edges, so no seam ever reads as a grid
+  for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+    const kind = groundKinds[idx(x, y)], h = tHash(x, y);
+    const base = groundBase(P, x, y, kind), pl = groundPatch(x, y);
+    for (let i = 0; i < 2; i++) {
+      const hh = tHash(x * 3 + i * 101, y * 5 + i * 37);
+      const lum = pl * (0.95 + ((hh >> 3) % 11) * 0.01);
+      g.fillStyle = css(base.map(c => Math.min(255, c * lum)), 0.38);
+      g.beginPath();
+      g.ellipse(x * TILE + (hh % 17) - 0.5, y * TILE + ((hh >> 5) % 17) - 0.5, 6 + (hh % 6), 4 + ((hh >> 2) % 5), ((hh >> 7) % 13) * 0.25, 0, 7);
+      g.fill();
+    }
+  }
+  // 3 · a few marks, and only a few: tufts, pebbles, the grain of water or ice
+  g.lineCap = 'round';
+  for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+    const kind = groundKinds[idx(x, y)], h = tHash(x, y), px = x * TILE, py = y * TILE;
+    if (kind === 'g' && h % 3 === 0 && P.snow < 0.6) {
+      g.strokeStyle = css(P.g.map(c => Math.min(255, c * 1.35)), 0.5); g.lineWidth = 0.6;
+      const tx = px + 2 + (h % 12), ty = py + 4 + ((h >> 4) % 10);
+      g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx - 0.8, ty - 2.2); g.moveTo(tx + 0.6, ty); g.lineTo(tx + 1.2, ty - 2); g.stroke();
+    } else if (kind === 'f' && h % 2 === 0) {
+      g.fillStyle = 'rgba(70,52,30,0.35)';                       // needles and leaf litter
+      g.fillRect(px + (h % 13), py + ((h >> 3) % 13), 1.6, 0.8);
+    } else if (kind === 's') {
+      g.fillStyle = 'rgba(150,150,150,0.18)';
+      g.beginPath(); g.arc(px + 3 + (h % 10), py + 3 + ((h >> 3) % 10), 1, 0, 7); g.fill();
+    } else if (kind === 'w') {
+      g.strokeStyle = P.winter ? 'rgba(230,240,250,0.22)' : 'rgba(200,225,240,0.07)'; g.lineWidth = 0.6;
+      g.beginPath();
+      if (P.winter) { g.moveTo(px + 2 + (h % 5), py + 3); g.lineTo(px + 9, py + 7 + (h % 4)); g.lineTo(px + 14, py + 6); }
+      else { g.moveTo(px + 2 + (h % 6), py + 5 + (h % 7)); g.lineTo(px + 8 + (h % 6), py + 5 + (h % 7)); }
+      g.stroke();
+    }
+  }
+  // 4 · snow lies on everything but open water
+  if (P.snow > 0) {
+    for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+      const kind = groundKinds[idx(x, y)], h = tHash(x, y);
+      if (kind === 'w' && !P.winter) continue;
+      // snow lies thicker in some hollows than others — the same slow field as the ground
+      const drift = (groundPatch(x + 40, y + 40) - 0.9) / 0.18;
+      // exact tile rects: translucent fills must never overlap, or every seam doubles into a grid line
+      g.fillStyle = `rgba(226,232,240,${P.snow * (kind === 'w' ? 0.16 : 0.16 + drift * 0.2)})`;
+      g.fillRect(x * TILE, y * TILE, TILE, TILE);
+    }
+  }
+  g.restore();
+}
+function ensureGround() {
+  if (groundCv.width !== W * TILE * GS) { groundCv.width = W * TILE * GS; groundCv.height = H * TILE * GS; groundKey = ''; }
+  const P = groundPalette();
+  if (P.key !== groundKey || !groundKinds) {
+    groundKey = P.key;
+    groundKinds = G.tiles.map(groundKind);
+    paintGround(P, 0, 0, W, H);
+    return;
+  }
+  // only where the world itself changed: a forest felled, a meadow grown over
+  let n = 0;
+  for (let i = 0; i < G.tiles.length; i++) {
+    const k = groundKind(G.tiles[i]);
+    if (k === groundKinds[i]) continue;
+    groundKinds[i] = k;
+    const x = i % W, y = (i / W) | 0;
+    paintGround(P, Math.max(0, x - 1), Math.max(0, y - 1), Math.min(W, x + 2), Math.min(H, y + 2));
+    if (++n > 60) break;                          // the rest can wait a frame
+  }
+}
+
+/* ---------- trees: the forest is the dark's border, so it gets the most care ---------- */
+const PINE_SHARE = { alpine: 0.8, heartwood: 0.35, coast: 0.45, lakeland: 0.3, riverlands: 0.25, meadow: 0.15 };
+const LEAVES = [                                  // spring, summer, autumn (winter: bare)
+  ['#5c8a3c', '#52803a', '#66944a', '#4f7c36'],
+  ['#3f6131', '#46692f', '#3a5a2d', '#4b6f35'],
+  ['#9a6a28', '#8a4f24', '#a88a34', '#7a5a26'],
+];
+const PINES = ['#2c4a32', '#30503a', '#294430'];
+function leafHex(h) {
+  const b = seasonBlend(), s = b.s;
+  if (s === 3) return null;
+  const a = LEAVES[s][h % 4];
+  if (b.t > 0.5 && b.next !== 3) return LEAVES[b.next][h % 4];   // the turn creeps through the wood
+  return a;
+}
+function drawTree(x, y, t, h, L, shake, snowA, now) {
+  const jx = ((h >> 3) % 3) - 1, jy = ((h >> 5) % 3) - 1;
+  const cx = x * TILE + 8 + jx + shake, cy = y * TILE + 7 + jy;
+  const r = (2.2 + (t.amt / 10) * 3.6) * (0.85 + ((h >> 7) % 4) * 0.08);
+  const det = L.det;
+  // (the raw tile hash is lumpy in its high bits; mix it before letting it choose a species)
+  let m = Math.imul(h ^ (h >>> 16), 0x45d9f3b); m = Math.imul(m ^ (m >>> 16), 0x45d9f3b); m = (m ^ (m >>> 16)) >>> 0;
+  const pine = (m % 1000) / 1000 < (PINE_SHARE[G.biome] || 0.3);
+  const rimA = L.rim;
+  ctx.fillStyle = lit('#3e2d1c', det);
+  ctx.fillRect(cx - 0.7, cy + r * 0.45, 1.4, r * 0.75 + 1);
+  if (pine) {
+    const hgt = r * 2.5, w = r * 1.2, base = PINES[h % 3];
+    const top = cy - hgt * 0.62;
+    for (let i = 0; i < 3; i++) {
+      const ay = top + i * hgt * 0.26, by = ay + hgt * 0.46, hw = w * (0.5 + i * 0.25);
+      ctx.fillStyle = lit(base, det * 0.85);
+      ctx.beginPath(); ctx.moveTo(cx, ay); ctx.lineTo(cx - hw, by); ctx.lineTo(cx + hw, by); ctx.closePath(); ctx.fill();
+      if (det > 0.15) {                               // the half that faces the light
+        const sd = L.ax >= 0 ? 1 : -1;
+        ctx.fillStyle = lit('#5a8a5a', det * 0.75);
+        ctx.globalAlpha = 0.35 * det;
+        ctx.beginPath(); ctx.moveTo(cx, ay); ctx.lineTo(cx + hw * sd, by); ctx.lineTo(cx + hw * 0.15 * sd, by); ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      if (snowA > 0.2) {
+        ctx.fillStyle = `rgba(235,240,246,${snowA * 0.75})`;
+        ctx.beginPath(); ctx.moveTo(cx, ay); ctx.lineTo(cx - hw * 0.45, ay + hgt * 0.2); ctx.lineTo(cx + hw * 0.45, ay + hgt * 0.2); ctx.closePath(); ctx.fill();
+      }
+      if (rimA > 0.04) {                                // the lit edge of each tier, not one long stick
+        const sd = L.ax >= 0 ? 1 : -1;
+        ctx.strokeStyle = `rgba(255,190,110,${rimA})`; ctx.lineWidth = 0.6;
+        ctx.beginPath(); ctx.moveTo(cx, ay); ctx.lineTo(cx + hw * sd * 0.85, ay + (by - ay) * 0.85); ctx.stroke();
+      }
+    }
+    return;
+  }
+  const leaf = leafHex(h);
+  if (!leaf) {
+    // winter: bare limbs — the shape of a tree, and the reader supplies the rest
+    ctx.strokeStyle = lit('#4a3a2a', det); ctx.lineWidth = 0.8; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = -Math.PI / 2 + (i - 1.5) * 0.45 + ((h >> (i + 2)) % 3 - 1) * 0.1;
+      ctx.moveTo(cx, cy + r * 0.5); ctx.lineTo(cx + Math.cos(a) * r * 1.1, cy + r * 0.3 + Math.sin(a) * r * 1.1);
+    }
+    ctx.stroke();
+    if (snowA > 0.2) { ctx.fillStyle = `rgba(235,240,246,${snowA * 0.5})`; ctx.fillRect(cx - r * 0.6, cy - r * 0.55, r * 1.2, 0.8); }
+    if (rimA > 0.04) { ctx.strokeStyle = `rgba(255,190,110,${rimA * 0.8})`; ctx.lineWidth = 0.5; ctx.beginPath(); ctx.moveTo(cx, cy + r * 0.5); ctx.lineTo(cx + L.ax * r, cy - r * 0.6); ctx.stroke(); }
+    return;
+  }
+  // three soft lobes in shadow, one lit lobe leaning toward the flame, one warm rim
+  ctx.fillStyle = lit(leaf, det * 0.7);
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.1, r, 0, 7);
+  ctx.arc(cx - r * 0.58, cy + r * 0.28, r * 0.68, 0, 7);
+  ctx.arc(cx + r * 0.58, cy + r * 0.24, r * 0.7, 0, 7);
+  ctx.fill();
+  if (det > 0.12) {
+    ctx.globalAlpha = 0.25 + 0.6 * det;
+    ctx.fillStyle = lit(leaf, det);
+    ctx.beginPath(); ctx.arc(cx + L.ax * r * 0.32, cy - r * 0.15 + L.ay * r * 0.3, r * 0.62, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  if (snowA > 0.2) { ctx.fillStyle = `rgba(235,240,246,${snowA * 0.55})`; ctx.beginPath(); ctx.arc(cx, cy - r * 0.2, r * 0.75, Math.PI, 0); ctx.fill(); }
+  if (rimA > 0.04) {
+    const a0 = Math.atan2(L.ay, L.ax);
+    ctx.strokeStyle = `rgba(255,190,110,${rimA})`; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.1, r, a0 - 0.8, a0 + 0.8); ctx.stroke();
+  }
+}
+
+/* from far away a tree is only a shape: batch them by colour, one fill per colour */
+function treeLOD(x, y, t, h, L, buckets) {
+  const cx = x * TILE + 8, cy = y * TILE + 7;
+  const r = (2.2 + (t.amt / 10) * 3.6) * 1.05;
+  let m = Math.imul(h ^ (h >>> 16), 0x45d9f3b); m = Math.imul(m ^ (m >>> 16), 0x45d9f3b); m = (m ^ (m >>> 16)) >>> 0;
+  const pine = (m % 1000) / 1000 < (PINE_SHARE[G.biome] || 0.3);
+  const leaf = pine ? PINES[h % 3] : (leafHex(h) || '#4a3a2a');
+  const col = lit(leaf, L.det * 0.8);
+  let p = buckets.get(col);
+  if (!p) { p = new Path2D(); buckets.set(col, p); }
+  if (pine) { p.moveTo(cx, cy - r * 1.6); p.lineTo(cx - r * 1.1, cy + r * 0.9); p.lineTo(cx + r * 1.1, cy + r * 0.9); p.closePath(); }
+  else { const rr = leafHex(h) ? r : r * 0.6; p.moveTo(cx + rr, cy); p.arc(cx, cy, rr, 0, Math.PI * 2); }
+}
+
+/* ---------- fire, drawn rather than typed ---------- */
+function flameTongue(x, y, w, hgt, sway) {
+  ctx.beginPath();
+  ctx.moveTo(x - w, y);
+  ctx.bezierCurveTo(x - w * 1.05, y - hgt * 0.45, x - w * 0.3 + sway * 0.5, y - hgt * 0.7, x + sway, y - hgt);
+  ctx.bezierCurveTo(x + w * 0.3 + sway * 0.5, y - hgt * 0.7, x + w * 1.05, y - hgt * 0.45, x + w, y);
+  ctx.quadraticCurveTo(x, y + w * 0.5, x - w, y);
+  ctx.fill();
+}
+/* power 0..1 sets the height; seed keeps neighbouring fires out of step */
+function drawFlame(x, y, size, power, now, seed) {
+  const t = now / 1000 + (seed || 0);
+  const hgt = size * (0.55 + 0.6 * power);
+  const sway = Math.sin(t * 2.3) * size * 0.12 + Math.sin(t * 5.7) * size * 0.05;
+  ctx.fillStyle = 'rgba(200,60,20,0.85)';
+  flameTongue(x - size * 0.22, y, size * 0.28, hgt * (0.7 + 0.1 * Math.sin(t * 4.1)), sway - size * 0.08);
+  flameTongue(x + size * 0.24, y, size * 0.26, hgt * (0.66 + 0.1 * Math.sin(t * 3.3 + 1)), sway + size * 0.08);
+  ctx.fillStyle = 'rgba(240,120,40,0.92)';
+  flameTongue(x, y, size * 0.36, hgt * (0.95 + 0.06 * Math.sin(t * 6.1)), sway);
+  ctx.fillStyle = 'rgba(255,200,90,0.95)';
+  flameTongue(x, y, size * 0.22, hgt * (0.62 + 0.06 * Math.sin(t * 7.3)), sway * 0.7);
+  ctx.fillStyle = 'rgba(255,245,200,0.9)';
+  flameTongue(x, y, size * 0.1, hgt * 0.32, sway * 0.4);
+}
+function drawLogs(x, y, size, charred) {
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = charred ? '#2a2420' : '#4a3422'; ctx.lineWidth = size * 0.18;
+  ctx.beginPath(); ctx.moveTo(x - size * 0.5, y + size * 0.12); ctx.lineTo(x + size * 0.45, y - size * 0.06);
+  ctx.moveTo(x - size * 0.45, y - size * 0.06); ctx.lineTo(x + size * 0.5, y + size * 0.12); ctx.stroke();
+}
+
+/* ---------- atmosphere: mist at the rim, eyes beyond it, the grain of an old print ---------- */
+const mistSprite = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(170,180,195,1)'); gr.addColorStop(1, 'rgba(170,180,195,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return c;
+})();
+const grainPattern = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 96;
+  const g = c.getContext('2d'), img = g.createImageData(96, 96);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.random() < 0.5 ? 0 : 255;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = Math.random() * 26;
+  }
+  g.putImageData(img, 0, 0);
+  return ctx.createPattern(c, 'repeat');
+})();
+const MIST = Array.from({ length: 22 }, (_, i) => ({ a: i / 22 * Math.PI * 2 + Math.random() * 0.2, d: 0.2 + Math.random() * 2.4, s: 2.2 + Math.random() * 2.6, v: (Math.random() - 0.5) * 0.02, p: Math.random() * 6 }));
 
 function draw() {
   const cw = canvas.width / dpr, ch = canvas.height / dpr;
@@ -1397,19 +1767,30 @@ function draw() {
   const x1 = clamp(Math.ceil((cw - cam.x) / cam.z / TILE), 0, W);
   const y1 = clamp(Math.ceil((ch - cam.y) / cam.z / TILE), 0, H);
 
+  prepArtLights(R);
+  ensureGround();
+  // the painted ground, in a single stroke
+  {
+    const sx = x0 * TILE, sy = y0 * TILE, sw = (x1 - x0) * TILE, sh = (y1 - y0) * TILE;
+    if (sw > 0 && sh > 0) ctx.drawImage(groundCv, sx * GS, sy * GS, sw * GS, sh * GS, sx, sy, sw, sh);
+  }
+
+  // things are drawn a little past the light's edge, so the dark can swallow them gently
   const litDraw = (x, y) => {
-    const dx = x - HX, dy = y - HY;
-    if (dx * dx + dy * dy <= R * R) return true;
+    const dx = x - HX, dy = y - HY, rm = R + 1.6;
+    if (dx * dx + dy * dy <= rm * rm) return true;
     for (const t of TORCHES) {
       const tr = torchAnim.get(t.id) || 0;
       if (tr <= 0.05) continue;
       const a = x - t.x, b = y - t.y;
-      if (a * a + b * b <= tr * tr) return true;
+      if (a * a + b * b <= (tr + 1.2) * (tr + 1.2)) return true;
     }
     // the ground under a brazier still standing is always seen, lit or cold
     for (const t of TORCHES) if (t.x === x && t.y === y) return true;
     return false;
   };
+  // scouted ground is seen without light: shapes only, in ink
+  const inkL = () => { _la.k = 0; _la.det = 0; _la.rim = 0; _la.ax = 0; _la.ay = -1; _la.sx = artSun[0] * 0.5; _la.sy = 0.3; return _la; };
 
   // who is touching what right now — the world reacts to hands on it
   const activeTiles = new Set(), busyCrews = new Set();
@@ -1422,64 +1803,86 @@ function draw() {
   }
   // lookouts and scouts grant grey, lightless sight
   const visSrcs = visionSources();
-
+  const seenTiles = [];
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const tileLit = litDraw(x, y);
-    const tileScouted = !tileLit && visSrcs.length && isScouted(x + 0.5, y + 0.5, visSrcs);
-    if (!tileLit && !tileScouted) continue;
+    if (!tileLit && !(visSrcs.length && isScouted(x + 0.5, y + 0.5, visSrcs))) continue;
+    seenTiles.push(x, y, tileLit ? 1 : 0);
+  }
+  // from far out, detail is spent where the eye can find it: trees become batched shapes
+  const lod = cam.z < 1.4;
+  const farShadows = lod ? new Path2D() : null;
+  // first pass: every upright thing throws its shadow before anything stands on it
+  for (let i = 0; i < seenTiles.length; i += 3) {
+    const x = seenTiles[i], y = seenTiles[i + 1], t = tile(x, y);
+    let r = 0;
+    if (t.t === 'tree' && t.amt > 0) r = 2.4 + t.amt / 10 * 3.4;
+    else if (t.t === 'ancient') r = 6;
+    else if (t.t === 'berry') r = 3.2;
+    else if (t.t === 'stone' || t.t === 'ruin' || LANDMARK_TILES.has(t.t)) r = 5;
+    if (!r) continue;
+    const L = seenTiles[i + 2] ? lightAt(x + 0.5, y + 0.5) : inkL();
+    if (lod) { const sx = x * TILE + 8 + L.sx * r * 0.9, sy = y * TILE + 9 + r * 0.45 + L.sy * r * 0.6; farShadows.moveTo(sx + r, sy); farShadows.ellipse(sx, sy, r, r * 0.42, 0, 0, Math.PI * 2); }
+    else castShadow(x * TILE + 8, y * TILE + 9 + r * 0.45, r, r * 0.42, L);
+  }
+  if (lod) { ctx.fillStyle = 'rgba(4,6,9,0.2)'; ctx.fill(farShadows); }
+  const farTrees = lod ? new Map() : null;
+
+  for (let i = 0; i < seenTiles.length; i += 3) {
+    const x = seenTiles[i], y = seenTiles[i + 1];
     const t = tile(x, y);
     const px = x * TILE, py = y * TILE;
     const h = tHash(x, y);
-    let bg = t.t === 'grass' || t.t === 'berry' ? grassC : t.t === 'water' ? bstyle().water : TILE_BG[t.t];
-    if (winter && t.t === 'water') bg = '#7d96aa';
-    ctx.fillStyle = bg;
-    ctx.fillRect(px, py, TILE, TILE);
-    ctx.fillStyle = `rgba(255,255,255,${(h % 5) * 0.007})`;
-    ctx.fillRect(px, py, TILE, TILE);
-    if ((t.t === 'grass') && (h % 7) === 0 && snowA < 0.3) {
-      ctx.fillStyle = 'rgba(150,180,90,0.25)';
-      ctx.fillRect(px + (h % 11), py + (h % 9), 1.5, 2.5);
-    }
-    if (snowA > 0.05 && (t.t === 'grass' || t.t === 'berry')) {
-      ctx.fillStyle = `rgba(235,240,245,${snowA * (0.1 + (h % 4) * 0.03)})`;
-      ctx.fillRect(px, py, TILE, TILE);
-    }
-
+    const L = seenTiles[i + 2] ? lightAt(x + 0.5, y + 0.5) : inkL();
     const jx = ((h >> 3) % 3) - 1, jy = ((h >> 5) % 3) - 1;
     const shake = activeTiles.has(idx(x, y)) ? Math.sin(now / 55 + x * 3) * 0.7 : 0;
     if (t.t === 'tree' && t.amt > 0) {
-      const r = (2 + (t.amt / 10) * 3.5) * (0.85 + ((h >> 7) % 4) * 0.08);
-      const cx2 = px + 8 + jx + shake, cy2 = py + 7 + jy;
-      ctx.fillStyle = '#54401f'; ctx.fillRect(cx2 - 0.8, cy2 + 1, 1.6, 5);
-      ctx.fillStyle = winter ? ['#36503c', '#324a38', '#3a5440'][h % 3] : ['#3a5c2e', '#42662f', '#37552c', '#456b33'][h % 4];
-      ctx.beginPath(); ctx.arc(cx2, cy2, r, 0, 7); ctx.fill();
-      if ((h >> 9) % 3 === 0) { ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.beginPath(); ctx.arc(cx2 - r * 0.3, cy2 - r * 0.3, r * 0.45, 0, 7); ctx.fill(); }
-      ctx.fillStyle = 'rgba(0,0,0,0.18)';
-      ctx.beginPath(); ctx.arc(cx2, cy2 + 1.5, r * 0.7, 0, Math.PI); ctx.fill();
-      if (snowA > 0.2) { ctx.fillStyle = `rgba(235,240,245,${snowA * 0.55})`; ctx.beginPath(); ctx.arc(cx2, cy2 - 1, r * 0.7, Math.PI, 0); ctx.fill(); }
+      if (lod) treeLOD(x, y, t, h, L, farTrees);
+      else drawTree(x, y, t, h, L, shake, snowA, now);
     } else if (t.t === 'ancient') {
-      ctx.fillStyle = `rgba(110,240,200,${0.12 + 0.08 * Math.sin(now / 400 + x)})`;
-      ctx.beginPath(); ctx.arc(px + 8, py + 8, 7.5, 0, 7); ctx.fill();
-      ctx.fillStyle = '#4d8f72';
-      ctx.beginPath(); ctx.arc(px + 8, py + 7, 5, 0, 7); ctx.fill();
-      ctx.fillStyle = '#7fe0c8';
-      ctx.beginPath(); ctx.arc(px + 8, py + 7, 2, 0, 7); ctx.fill();
+      // an old giant, dark as the wood around it — but lit from inside, so it is never only ink
+      const cx = px + 8, cy = py + 6, pulse = 0.5 + 0.5 * Math.sin(now / 900 + x);
+      ctx.fillStyle = `rgba(110,240,200,${0.04 + 0.05 * pulse})`;
+      ctx.beginPath(); ctx.arc(cx, cy + 1, 8, 0, 7); ctx.fill();
+      ctx.fillStyle = lit('#3e2d1c', L.det); ctx.fillRect(cx - 1.2, cy + 3, 2.4, 6);
+      ctx.fillStyle = lit('#24463c', 0.25 + L.det * 0.6);
+      ctx.beginPath(); ctx.arc(cx, cy - 0.5, 5.8, 0, 7); ctx.arc(cx - 3.6, cy + 2, 4, 0, 7); ctx.arc(cx + 3.6, cy + 1.8, 4.2, 0, 7); ctx.fill();
+      ctx.fillStyle = `rgba(160,255,225,${0.5 + 0.4 * pulse})`;
+      for (let k = 0; k < 5; k++) { const hh = h >> (k * 3); ctx.beginPath(); ctx.arc(cx - 4 + (hh % 9), cy - 3 + ((hh >> 2) % 7), 0.55 + (k === 0 ? 0.5 : 0), 0, 7); ctx.fill(); }
+      if (L.rim > 0.04) { const a0 = Math.atan2(L.ay, L.ax); ctx.strokeStyle = `rgba(255,190,110,${L.rim})`; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(cx, cy - 0.5, 5.8, a0 - 0.8, a0 + 0.8); ctx.stroke(); }
     } else if (t.t === 'berry') {
-      ctx.fillStyle = ['#3a5c2e', '#34532a', '#406432'][h % 3];
-      ctx.beginPath(); ctx.arc(px + 8 + jx + shake, py + 9 + jy, 3.4 + (h % 3) * 0.5, 0, 7); ctx.fill();
-      ctx.fillStyle = t.amt > 1 ? '#c2455a' : '#5b4248';
-      ctx.beginPath();
-      ctx.arc(px + 6 + jx, py + 8 + jy, 1.2, 0, 7); ctx.arc(px + 10 + jx, py + 7 + jy, 1.2, 0, 7); ctx.arc(px + 8 + jx, py + 11 + jy, 1.2, 0, 7);
-      ctx.fill();
+      const cx = px + 8 + jx + shake, cy = py + 9 + jy, rr = 3.2 + (h % 3) * 0.5;
+      ctx.fillStyle = lit(['#3a5c2e', '#34532a', '#406432'][h % 3], L.det * 0.8);
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, 7); ctx.arc(cx - rr * 0.6, cy + 0.8, rr * 0.7, 0, 7); ctx.arc(cx + rr * 0.6, cy + 0.6, rr * 0.7, 0, 7); ctx.fill();
+      if (L.det > 0.25 && !winter) {             // the berries are a detail: only good light (and a living season) shows them
+        ctx.fillStyle = t.amt > 1 ? lit('#c2455a', L.det) : lit('#5b4248', L.det);
+        ctx.beginPath();
+        ctx.arc(px + 6 + jx, py + 8 + jy, 1.1, 0, 7); ctx.arc(px + 10 + jx, py + 7.5 + jy, 1.1, 0, 7); ctx.arc(px + 8.5 + jx, py + 10.5 + jy, 1.1, 0, 7);
+        ctx.fill();
+      }
+      if (L.rim > 0.04) { const a0 = Math.atan2(L.ay, L.ax); ctx.strokeStyle = `rgba(255,190,110,${L.rim * 0.8})`; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.arc(cx, cy, rr, a0 - 0.7, a0 + 0.7); ctx.stroke(); }
     } else if (t.t === 'stone') {
       const v = h % 3;
-      ctx.fillStyle = ['#5d646e', '#565d66', '#646b75'][v];
-      ctx.beginPath();
-      if (v === 0) { ctx.moveTo(px + 3, py + 12); ctx.lineTo(px + 6, py + 5); ctx.lineTo(px + 10, py + 8); ctx.lineTo(px + 13, py + 4); ctx.lineTo(px + 14, py + 12); }
-      else if (v === 1) { ctx.moveTo(px + 2, py + 13); ctx.lineTo(px + 5, py + 6); ctx.lineTo(px + 9, py + 9); ctx.lineTo(px + 14, py + 7); ctx.lineTo(px + 13, py + 13); }
-      else { ctx.moveTo(px + 4, py + 12); ctx.lineTo(px + 5, py + 7); ctx.lineTo(px + 8, py + 3); ctx.lineTo(px + 12, py + 7); ctx.lineTo(px + 12, py + 12); }
+      const pts = [
+        [[3, 12], [6, 5], [10, 8], [13, 4], [14, 12]],
+        [[2, 13], [5, 6], [9, 9], [14, 7], [13, 13]],
+        [[4, 12], [5, 7], [8, 3], [12, 7], [12, 12]],
+      ][v];
+      ctx.fillStyle = lit(['#5d646e', '#565d66', '#646b75'][v], L.det * 0.85);
+      ctx.beginPath(); ctx.moveTo(px + pts[0][0], py + pts[0][1]);
+      for (const [qx, qy] of pts.slice(1)) ctx.lineTo(px + qx, py + qy);
       ctx.closePath(); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(px + 5 + jx, py + 8 + jy, 3, 2.5);
+      // the face that turns to the light
+      if (L.det > 0.1) {
+        ctx.fillStyle = `rgba(255,236,200,${0.1 + 0.2 * L.det})`;
+        const mid = pts[2];
+        ctx.beginPath(); ctx.moveTo(px + mid[0], py + mid[1]);
+        const side = L.ax >= 0 ? pts.slice(2) : pts.slice(0, 3).reverse();
+        for (const [qx, qy] of side) ctx.lineTo(px + qx, py + qy);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.strokeStyle = `rgba(10,12,16,${0.25 + 0.2 * L.det})`; ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(px + pts[1][0] + 1, py + pts[1][1] + 2); ctx.lineTo(px + pts[2][0], py + pts[2][1] + 3); ctx.stroke();
     } else if (t.t === 'ruin') {
       ctx.fillStyle = '#8c8798';
       ctx.fillRect(px + 4, py + 5, 2.5, 8); ctx.fillRect(px + 10, py + 5, 2.5, 8); ctx.fillRect(px + 3, py + 4, 10.5, 2);
@@ -1490,6 +1893,13 @@ function draw() {
         ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 0.7;
         ctx.beginPath(); ctx.moveTo(px + 3, py + 4 + (h % 4)); ctx.lineTo(px + 12, py + 10 - (h % 4)); ctx.stroke();
       } else {
+        // at night the fire lies across the water in broken warm strokes
+        if (L.k > 0.08 && artNight > 0.25) {
+          ctx.fillStyle = `rgba(255,170,80,${0.32 * L.k * artNight})`;
+          const wv = Math.sin(now / 420 + x * 1.3 + y);
+          ctx.fillRect(px + 3 + wv * 1.5, py + 5, 6 - Math.abs(wv) * 2, 0.8);
+          ctx.fillRect(px + 6 - wv, py + 10, 4 + wv, 0.7);
+        }
         // the water breathes, barely
         ctx.fillStyle = 'rgba(255,255,255,0.035)';
         ctx.fillRect(px + 3 + Math.sin(now / 1600 + x * 0.7 + y) * 1.2, py + 5 + (h % 5), 5, 1);
@@ -1598,12 +2008,9 @@ function draw() {
       ctx.fillStyle = 'rgba(30,30,30,0.5)'; ctx.fillRect(px + 7, py - 2, 2, 1.8);   // the chiselled scar
       if (G.flags.statueAwake) { ctx.fillStyle = 'rgba(200,190,150,0.5)'; ctx.fillRect(px + 4.5, py + 13.2, 1, 1); ctx.fillRect(px + 10.5, py + 13.4, 1, 1); }
     }
-    // scouted ground: seen, not held — grey and unprotected
-    if (tileScouted) {
-      ctx.fillStyle = 'rgba(7,9,13,0.55)';
-      ctx.fillRect(px, py, TILE, TILE);
-    }
   }
+
+  if (lod) for (const [col, p] of farTrees) { ctx.fillStyle = col; ctx.fill(p); }
 
   // worn paths: lean single roads — and where life truly converges, a full trodden plaza
   ctx.lineCap = 'round';
@@ -1673,6 +2080,12 @@ function draw() {
     ctx.setLineDash([]);
   }
 
+  // every building throws its shadow before any of them is raised on the page
+  for (const b of G.builds) {
+    if (!litDraw(b.x, b.y) || b.type === 'palisade') continue;
+    const L = lightAt(b.x + 0.5, b.y + 0.5);
+    castShadow(b.x * TILE + 8, b.y * TILE + 13, b.built && !b.ruined ? 6.5 : 5, 2.4, L, 0.32);
+  }
   // buildings
   for (const b of G.builds) {
     if (!litDraw(b.x, b.y)) continue;
@@ -1728,29 +2141,29 @@ function draw() {
         ctx.fillStyle = '#4a4640';
         for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; ctx.fillRect(px + 8 + Math.cos(a) * 5.6 - 1.2, py + 10 + Math.sin(a) * 3.6 - 1, 2.4, 2); }
       }
-      ctx.fillStyle = '#54401f'; ctx.fillRect(px + 7, py + 5, 2.5, 9);
+      // an iron bowl on three legs; the fire in it is the Hearth's, in miniature
       const tf = b.fuel || 0;
+      ctx.strokeStyle = '#2e2a26'; ctx.lineWidth = 1; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(px + 8, py + 7); ctx.lineTo(px + 5, py + 14); ctx.moveTo(px + 8, py + 7); ctx.lineTo(px + 11, py + 14); ctx.moveTo(px + 8, py + 7); ctx.lineTo(px + 8, py + 14.5); ctx.stroke();
+      ctx.fillStyle = '#3a3430';
+      ctx.beginPath(); ctx.moveTo(px + 3.6, py + 6); ctx.quadraticCurveTo(px + 8, py + 10.5, px + 12.4, py + 6); ctx.closePath(); ctx.fill();
       if (tf > 0) {
-        const fl = (0.5 + 0.5 * Math.min(1, tf / 24)) * (1 + Math.sin(now / 110 + b.x) * 0.25);
-        // the Hearth's own blaze, in miniature — its size is the fuel gauge
         const power = 0.25 + 0.75 * Math.min(1, tf / 24);
         const rad = 9 * power * (1 + Math.sin(now / 130 + b.id) * 0.08) + 3;
-        const bg2 = ctx.createRadialGradient(px + 8.2, py + 4, 0.5, px + 8.2, py + 4, rad);
-        bg2.addColorStop(0, `rgba(255,210,120,${0.9 * power})`);
-        bg2.addColorStop(0.4, `rgba(240,140,50,${0.45 * power})`);
+        const bg2 = ctx.createRadialGradient(px + 8, py + 4, 0.5, px + 8, py + 4, rad);
+        bg2.addColorStop(0, `rgba(255,210,120,${0.7 * power})`);
+        bg2.addColorStop(0.4, `rgba(240,140,50,${0.35 * power})`);
         bg2.addColorStop(1, 'rgba(240,140,50,0)');
         ctx.fillStyle = bg2;
-        ctx.beginPath(); ctx.arc(px + 8.2, py + 4, rad, 0, 7); ctx.fill();
-        ctx.fillStyle = 'rgba(255,180,80,0.9)';
-        ctx.beginPath(); ctx.arc(px + 8.2, py + 4, 2.6 * fl, 0, 7); ctx.fill();
-        ctx.fillStyle = 'rgba(255,230,150,0.9)';
-        ctx.beginPath(); ctx.arc(px + 8.2, py + 4, 1.2 * fl, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.arc(px + 8, py + 4, rad, 0, 7); ctx.fill();
+        ctx.fillStyle = 'rgba(255,190,90,0.95)';                  // the bowl's lip, lit from within
+        ctx.fillRect(px + 4, py + 5.6, 8.4, 0.8);
+        drawFlame(px + 8, py + 6.2, 5.2, Math.min(1, tf / 24), now, b.id * 1.7);
       } else {
         // cold and dark — a dead brazier is a promise broken
-        ctx.fillStyle = '#3a3a40';
-        ctx.beginPath(); ctx.arc(px + 8.2, py + 4.5, 1.8, 0, 7); ctx.fill();
-        ctx.fillStyle = 'rgba(120,120,130,0.5)';
-        ctx.fillRect(px + 7.4, py + 3.4, 1.6, 0.8);
+        ctx.fillStyle = '#4a4644'; ctx.fillRect(px + 4.6, py + 5.4, 6.8, 1);
+        ctx.strokeStyle = 'rgba(160,160,165,0.3)'; ctx.lineWidth = 0.6;
+        ctx.beginPath(); ctx.moveTo(px + 8, py + 5); ctx.quadraticCurveTo(px + 9.5 + Math.sin(now / 600) , py + 1, px + 8, py - 3); ctx.stroke();
       }
     } else {
       drawBuildingArt(b, now);
@@ -1918,9 +2331,31 @@ function draw() {
     g.addColorStop(1, 'rgba(240,140,50,0)');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(px, py, rad, 0, 7); ctx.fill();
-    ctx.font = `${G.fire.lit ? Math.round(8 + G.hearth.level + 8 * (G.fire.fuel / FUEL_MAX)) : 8}px serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(G.fire.lit ? '🔥' : '🕳️', px, py - 2);
+    // a ring of hearthstones, the logs, and the fire itself — its height is the fuel gauge
+    const size = 7 + G.hearth.level * 0.45;
+    const nStones = Math.min(16, 8 + G.hearth.level), ringR = size * (0.78 + Math.min(0.5, (G.hearth.level - 1) * 0.06));
+    for (let i = 0; i < nStones; i++) {
+      const a = i / nStones * Math.PI * 2, sx = px + Math.cos(a) * ringR, sy = py + 2.5 + Math.sin(a) * ringR * 0.52;
+      ctx.fillStyle = '#3a3632';
+      ctx.beginPath(); ctx.ellipse(sx, sy, 1.8, 1.25, 0, 0, 7); ctx.fill();
+      if (G.fire.lit) {                                                // each stone's lip that faces the flame
+        ctx.fillStyle = `rgba(255,170,80,${0.25 + 0.3 * G.fire.fuel / FUEL_MAX})`;
+        ctx.beginPath(); ctx.ellipse(sx - Math.cos(a) * 0.6, sy - Math.sin(a) * 0.4, 1.1, 0.5, 0, 0, 7); ctx.fill();
+      }
+    }
+    drawLogs(px, py + 2, size, !G.fire.lit);
+    if (G.fire.lit) {
+      ctx.fillStyle = `rgba(255,120,40,${0.5 + 0.3 * Math.sin(now / 140)})`;   // the coal bed
+      ctx.beginPath(); ctx.ellipse(px, py + 2.4, size * 0.42, size * 0.16, 0, 0, 7); ctx.fill();
+      drawFlame(px, py + 2.4, size * (G.won ? 1.15 : 1), G.fire.fuel / FUEL_MAX, now, 0);
+    } else {
+      // cold: grey ash, and a single thread of smoke that will not commit to a direction
+      ctx.fillStyle = '#4a4644'; ctx.beginPath(); ctx.ellipse(px, py + 2.4, size * 0.4, size * 0.15, 0, 0, 7); ctx.fill();
+      ctx.strokeStyle = 'rgba(170,170,170,0.35)'; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(px, py + 1);
+      for (let k = 1; k <= 6; k++) ctx.lineTo(px + Math.sin(now / 700 + k) * 1.6, py + 1 - k * 2.4);
+      ctx.stroke();
+    }
   }
 
   if (pulse && now < pulse.until) {
@@ -1972,6 +2407,8 @@ function draw() {
     const tr = torchAnim.get(t.id) || 0;
     if (tr > 0.05) lights.push({ x: t.x, y: t.y, r: tr, warm: Math.min(1, (t.fuel || 0) / 24), ph: t.id });
   }
+  // what lookouts and scouts see: a grey, partial seeing — no warmth in it
+  for (const [vx, vy, vr] of visSrcs) lights.push({ x: vx - 0.5, y: vy - 0.5, r: vr, warm: 0, ph: 0, vision: true });
   // placing a brazier: show the circle it will light before it is raised
   if (buildMode === 'torch' && !modalOpen) {
     const [wx, wy] = toWorld(mouse.x, mouse.y);
@@ -1985,7 +2422,8 @@ function draw() {
   darkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   darkCtx.globalCompositeOperation = 'source-over';
   darkCtx.clearRect(0, 0, cw, ch);
-  darkCtx.fillStyle = 'rgba(7,9,13,0.96)';
+  // the night is bluer than the day's dark, and the fire's warmth reads against it
+  darkCtx.fillStyle = css(mixRgb([9, 11, 15], [5, 8, 19], na), 0.96);
   darkCtx.fillRect(0, 0, cw, ch);
   darkCtx.globalCompositeOperation = 'destination-out';
   // erasing alpha a from the 0.96 veil leaves 0.96·(1−a): solve for the shade we want left
@@ -1995,24 +2433,26 @@ function draw() {
     const rr = (L.r + 0.5) * TILE * cam.z;
     if (sx + rr < 0 || sy + rr < 0 || sx - rr > cw || sy - rr > ch) continue;
     const flick = 1 + Math.sin(now / 300 + L.ph) * 0.008 + Math.sin(now / 97 + L.ph * 1.7) * 0.005;
-    const k = L.ghost ? 0.45 : 1;                     // the preview is only a promise of light
-    const g = darkCtx.createRadialGradient(sx, sy, rr * 0.45, sx, sy, rr * flick);
-    g.addColorStop(0, `rgba(0,0,0,${cut(0.06 + na * 0.18) * k})`);
-    g.addColorStop(0.82, `rgba(0,0,0,${cut(0.2 + na * 0.25) * k})`);
+    const k = L.ghost ? 0.45 : L.vision ? 0.42 : 1;   // a preview is only a promise of light; sight is not light
+    const g = darkCtx.createRadialGradient(sx, sy, rr * 0.2, sx, sy, rr * flick);
+    // by night the circle itself dims toward its rim: a warm pool, not a lit room
+    g.addColorStop(0, `rgba(0,0,0,${cut(0.06 + na * 0.2) * k})`);
+    g.addColorStop(0.55, `rgba(0,0,0,${cut(0.1 + na * 0.34) * k})`);
+    g.addColorStop(0.82, `rgba(0,0,0,${cut(0.2 + na * 0.42) * k})`);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     darkCtx.fillStyle = g;
     darkCtx.beginPath(); darkCtx.arc(sx, sy, rr * flick, 0, 7); darkCtx.fill();
   }
   ctx.drawImage(darkCv, 0, 0, cw, ch);
   for (const L of lights) {
-    if (L.ghost) continue;
+    if (L.ghost || L.vision) continue;
     const sx = (L.x + 0.5) * TILE * cam.z + cam.x, sy = (L.y + 0.5) * TILE * cam.z + cam.y;
     const rr = (L.r + 0.5) * TILE * cam.z;
-    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rr * 0.55);
-    g.addColorStop(0, `rgba(255,170,70,${0.08 + 0.06 * L.warm})`);
+    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rr * (0.55 + 0.15 * na));
+    g.addColorStop(0, `rgba(255,170,70,${0.08 + 0.06 * L.warm + 0.07 * na * L.warm})`);
     g.addColorStop(1, 'rgba(255,170,70,0)');
     ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(sx, sy, rr * 0.55, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(sx, sy, rr * (0.55 + 0.15 * na), 0, 7); ctx.fill();
   }
   // a warned raid: red chevrons on the rim of the light, pointing in from where they will come
   if (G.raid && G.raid.warned && !G.raid.spawned) {
@@ -2033,6 +2473,48 @@ function draw() {
         ctx.restore();
       }
     }
+  }
+  // mist, lit from beneath by the fire, drifting along the rim of the light
+  {
+    const hx = (HX + 0.5) * TILE * cam.z + cam.x, hy = (HY + 0.5) * TILE * cam.z + cam.y;
+    const mistA = (0.035 + 0.055 * na) * (G.fire.lit ? 1 : 1.6);
+    for (const m of MIST) {
+      const a = m.a + now / 1000 * m.v;
+      const d = (R + m.d) * TILE * cam.z;
+      const sz = m.s * TILE * cam.z;
+      const mx = hx + Math.cos(a) * d, my = hy + Math.sin(a) * d * 0.92;
+      if (mx + sz < 0 || my + sz < 0 || mx - sz > cw || my - sz > ch) continue;
+      ctx.globalAlpha = mistA * (0.55 + 0.45 * Math.sin(now / 3200 + m.p));
+      ctx.drawImage(mistSprite, mx - sz, my - sz * 0.6, sz * 2, sz * 1.2);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // eyes beyond the light: never the thing itself — only that it is looking
+  for (const m of G.monsters) {
+    if (isLit(Math.floor(m.x), Math.floor(m.y)) || (visSrcs.length && isScouted(m.x, m.y, visSrcs))) continue;
+    const dd = Math.hypot(m.x - HX, m.y - HY);
+    if (dd > R + 14) continue;
+    const ph = (now / 1000 + m.x * 1.7 + m.y) % 4.2;
+    if (ph < 0.12 || (ph > 2.1 && ph < 2.2)) continue;            // a blink
+    const ex = m.x * TILE * cam.z + cam.x, ey = m.y * TILE * cam.z + cam.y;
+    if (ex < -10 || ey < -10 || ex > cw + 10 || ey > ch + 10) continue;
+    const ea = clamp(1 - (dd - R) / 14, 0.15, 1) * (m.type === 'hulk' ? 0.85 : 0.6);
+    const sp = (m.type === 'hulk' ? 2.6 : 1.7) * clamp(cam.z, 0.8, 2.2);
+    ctx.fillStyle = `rgba(255,70,50,${ea * 0.25})`;
+    ctx.beginPath(); ctx.arc(ex - sp, ey, sp * 1.3, 0, 7); ctx.arc(ex + sp, ey, sp * 1.3, 0, 7); ctx.fill();
+    ctx.fillStyle = `rgba(255,${m.type === 'hulk' ? 60 : 110},70,${ea})`;
+    ctx.beginPath(); ctx.arc(ex - sp, ey, sp * 0.42, 0, 7); ctx.arc(ex + sp, ey, sp * 0.42, 0, 7); ctx.fill();
+  }
+  // the frame of an old print: soft corners, and a grain the eye stops noticing
+  {
+    const vg = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.45, cw / 2, ch / 2, Math.max(cw, ch) * 0.75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.35)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, cw, ch);
+    ctx.save();
+    ctx.translate((now * 0.37) % 96, (now * 0.53) % 96);
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = grainPattern; ctx.fillRect(-96, -96, cw + 192, ch + 192);
+    ctx.restore();
   }
   if (flakes.length) {
     ctx.fillStyle = 'rgba(235,240,248,0.6)';
@@ -2170,6 +2652,7 @@ function resetViewState() {
   $('bubble').dataset.cache = '';
   FX = [];
   critters.length = 0; arrows.length = 0;
+  groundKey = '';                    // a different world needs its ground repainted
 }
 function afterLoad() {
   resetViewState();
