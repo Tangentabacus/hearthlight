@@ -92,6 +92,22 @@
   #chartmodal h2{color:#d8b878; font-family:Georgia, 'Times New Roman', serif; letter-spacing:2px;}
   #chartcanvas{display:block; margin:0 auto; image-rendering:pixelated; cursor:crosshair; border-radius:3px; box-shadow:0 0 30px rgba(0,0,0,.6);}
   .chartnote{color:#b8a074; font-family:Georgia, 'Times New Roman', serif; font-size:12.5px; margin-top:8px;}
+  #chartcanvas.picking{cursor:cell; box-shadow:0 0 0 2px rgba(240,168,67,.7), 0 0 30px rgba(0,0,0,.6);}
+  /* planning an expedition */
+  #expedmodal .modal{max-width:560px;}
+  .exsum{color:var(--dim); font-size:13px; margin-bottom:10px; line-height:1.45;}
+  .exrisk{font-family:Georgia, 'Times New Roman', serif; font-style:italic; color:#d8b878; margin:8px 0 2px;}
+  .exlist{display:flex; flex-direction:column; gap:4px; max-height:230px; overflow-y:auto; margin:6px 0 10px; padding-right:4px;}
+  .exwho{display:flex; gap:8px; align-items:flex-start; padding:5px 8px; border:1px solid var(--line); border-radius:8px; cursor:pointer; font-size:13px;}
+  .exwho.on{border-color:var(--ember); background:rgba(240,168,67,.08);}
+  .exwho input{margin-top:3px; accent-color:#f0a843;}
+  .exwho .exd{color:var(--dim); font-size:11.5px; font-style:italic;}
+  .exwho .exf{color:#e0904a; font-size:11px;}
+  .exprov{display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;}
+  .exprov button{flex:1; min-width:140px; text-align:left; padding:7px 9px; line-height:1.3;}
+  .exprov button.on{border-color:var(--ember); background:rgba(240,168,67,.12);}
+  .exprov small{display:block; color:var(--dim); font-size:11px;}
+  #villagehud .exrow{color:#d8b878; pointer-events:auto; cursor:pointer;}
   #buildpop{position:fixed; bottom:76px; right:14px; z-index:12; width:300px; max-width:calc(100vw - 28px);
     max-height:60vh; overflow-y:auto; background:var(--panel); border:1px solid var(--line); border-radius:12px;
     padding:10px; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);}
@@ -223,7 +239,7 @@
 <div class="hud" id="villagehud"></div>
 
 <div id="statusbar"></div>
-<div id="gameversion" aria-label="Game version">Hearthlight · v2026.12.03.7</div>
+<div id="gameversion" aria-label="Game version">Hearthlight · v2026.12.03.8</div>
 <div id="toasts"></div>
 
 <div class="hud" id="hearthhud">
@@ -315,7 +331,19 @@
     <h2 id="charttitle">The Chart</h2>
     <canvas id="chartcanvas" width="500" height="500" aria-label="A map of everything the village has seen"></canvas>
     <p class="chartnote" id="chartnote"></p>
-    <div class="mrow"><button class="btn primary" id="closechartbtn">Close</button></div>
+    <div class="mrow"><button class="btn" id="sendexbtn">🧭 Send an expedition</button><button class="btn primary" id="closechartbtn">Close</button></div>
+  </div>
+</div>
+
+<!-- Planning an expedition -->
+<div class="modal-overlay hidden" id="expedmodal">
+  <div class="modal">
+    <h2 id="extitle">An Expedition</h2>
+    <div class="exsum" id="exsum"></div>
+    <div class="exlist" id="exlist"></div>
+    <div class="exprov" id="exprov"></div>
+    <div class="exrisk" id="exrisk"></div>
+    <div class="mrow"><button class="btn" id="excancel">Not yet</button><button class="btn primary" id="exgo">Send them</button></div>
   </div>
 </div>
 
@@ -339,8 +367,8 @@
   </div>
 </div>
 
-<script src="game.js?v=20"></script>
-<script src="art.js?v=20"></script>
-<script src="ui.js?v=20"></script>
+<script src="game.js?v=21"></script>
+<script src="art.js?v=21"></script>
+<script src="ui.js?v=21"></script>
 </body>
 </html>

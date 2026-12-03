@@ -187,6 +187,7 @@ const LORE = {
   'thread_eyes':  { t: 'Noise and Pain',      x: 'They see by ordered light, and fire is noise, and noise is pain. Knowing it, your people build their fires ragged and loud on purpose. The light bites the watchers harder now.' },
   'notice':       { t: 'Being Noticed',       x: 'Every light is a report. A wider fire, a lit brazier, another roof, another mouth, a chimney smoking at noon: the watchers see it, and the Registry writes it down — and a file, once open, closes slowly. The more they have written, the more often they come, the more come, and the worse the things they send. You can grow bright and fast and draw the dark, or small and quiet and slow. The ledger keeps the count.' },
   'chart':        { t: 'The Chart',           x: 'Someone began keeping a map: charcoal on a scraped hide, every patch of ground the light or a lookout has ever touched. The Registry keeps maps too. The difference is that this one belongs to the people on it.' },
+  'expeditions':  { t: 'Into the Dark',       x: 'A few go out past the light with torches and a sack of food, toward a place no one has seen. They walk by their own small fire. The further they go the more they find — and the more the dark finds them. What they bring back only counts if they come back.' },
   'thread_fire':  { t: 'The Keepers\' Knowledge', x: 'Embers are seeds. Your fire is the newest of a very old line — and it knows it. The Hearth asks one ember less each time it grows.' },
 };
 
@@ -947,10 +948,12 @@ function chartFromString(str) {
 /* ---------- the end: a village can die ----------
    Two ways: the last soul is gone (extinct), or the fire is out and the dark stands in the cold
    ring of hearthstones long enough to make it its own (overrun). Fair warning comes first. */
+const awayCount = () => (G.expeditions || []).reduce((n, e) => n + e.members.length, 0);
+const souls = () => pop() + awayCount();
 function lastFewCheck() {
   if (G.lost) return;
-  if (!pop()) { loseGame('extinct'); return; }
-  if (pop() <= 3 && !G.warnedFloor) {
+  if (!souls()) { loseGame('extinct'); return; }
+  if (pop() <= 3 && !awayCount() && !G.warnedFloor) {
     G.warnedFloor = true;
     log(`Only ${pop() === 1 ? 'one is' : pop() + ' are'} left by the fire now. If ${pop() === 1 ? 'they go' : 'they all go'}, no one will remember this place.`, 'death', [HX, HY]);
   }
@@ -2186,6 +2189,199 @@ function grantRelic(loc) {
   uiDirty = true;
 }
 
+/* ---------- expeditions: out past the light, and — with luck — home again ----------
+   The party leaves the village: they eat what they carry and walk by their own torch, charting
+   as they go. Each day out has its dangers — worse at night, worse without a torch, worse the
+   more the village is noticed; fighters drive things off. At the end of the road they search,
+   and whatever they find counts only if someone carries it home. */
+const EXP_SPEED = 9, EXP_TORCH = 2.5, EXP_SEARCH = 0.6, EXP_REACH = 7;
+const PROVISION = [
+  { id: 'lean', name: 'Lean', k: 1, d: 'Just enough, if nothing goes wrong.' },
+  { id: 'provisioned', name: 'Provisioned', k: 1.5, d: 'Room for a delay or a wound.' },
+  { id: 'stocked', name: 'Well-stocked', k: 2, d: 'Heavy packs, but no one goes hungry.' },
+];
+function expeditionPlan(tx, ty, n) {
+  const d = Math.hypot(tx + 0.5 - HX - 0.5, ty + 0.5 - HY - 0.5);
+  const travel = d / (EXP_SPEED * 0.8);                     // one way, allowing for rough ground
+  const days = travel * 2 + EXP_SEARCH;
+  return { d, travel, days, food: Math.ceil(days * n * EAT), wood: Math.ceil(days * EXP_TORCH) };
+}
+/* how good someone is in a fight out there: a soldier's knack, a deserter's past */
+const fighting = v => (v.apt.watch || 1) + ((v.past || '').includes('Recovery Division') ? 0.3 : 0) - 1;
+const canSend = v => v.age >= ADULT_AGE && !(v.injured > G.day) && !(v.pregnant > 0);
+/* the three best to send by default: steady fighters first, the leader last */
+function suggestParty() {
+  return G.villagers.filter(canSend)
+    .sort((a, b) => (fighting(b) - fighting(a)) + ((G.leader && a.id === G.leader.id) - (G.leader && b.id === G.leader.id)) * 2)
+    .slice(0, 3).map(v => v.id);
+}
+/* how much danger a plan walks into, in words */
+function expeditionRisk(plan, party) {
+  const f = party.reduce((s, v) => s + Math.max(0, fighting(v)), 0);
+  const r = plan.days * 0.16 * (1 + (G.notice || 0) / 50) / (1 + f * 2) * (plan.d > 30 ? 1.3 : 1);
+  return r < 0.25 ? 'Quiet roads. They should all come home.' : r < 0.55 ? 'Some danger. Most likely all come home, with a story.'
+    : r < 0.9 ? 'Real danger. Someone may come back hurt — or not at all.' : 'A long way into the dark. Expect losses.';
+}
+function launchExpedition(memberIds, tx, ty, provisionId) {
+  const party = G.villagers.filter(v => memberIds.includes(v.id) && canSend(v));
+  if (party.length < 2 || party.length > 4 || G.lost) return null;
+  const plan = expeditionPlan(tx, ty, party.length);
+  const k = (PROVISION.find(p => p.id === provisionId) || PROVISION[1]).k;
+  const food = Math.ceil(plan.food * k), wood = Math.ceil(plan.wood * k);
+  if (G.res.food < food || G.res.wood < wood) return null;
+  G.res.food -= food; G.res.wood -= wood;
+  G.flow.foodOut = (G.flow.foodOut || 0) + food; G.flow.woodOut = (G.flow.woodOut || 0) + wood;
+  G.villagers = G.villagers.filter(v => !party.includes(v));
+  for (const v of party) { v.job = null; v.equipped = false; v.state = 'away'; v.path = null; v.dx = null; v.carry = null; v.wounds = 0; }
+  const e = {
+    id: nextId++, members: party, tx, ty, x: HX + 0.5, y: HY + 0.5, food, wood, phase: 'out',
+    start: G.day, until: null, found: [], lostNames: [], dir: dirName(tx - HX, ty - HY),
+  };
+  G.expeditions = G.expeditions || [];
+  G.expeditions.push(e);
+  G.homesDirty = true;
+  assignJobs();
+  discover('expeditions', [HX, HY]);
+  log(`🧭 ${party.map(v => v.name).join(', ')} set out to the ${e.dir} with torches and bread for ${Math.floor(food / (party.length * EAT))} days. The village watches the small light until the trees take it.`, '', [HX, HY]);
+  uiDirty = true;
+  return e;
+}
+/* the ground slows a walking party: forest and stone, and open water outside winter */
+function groundSpeed(x, y) {
+  const t = G.tiles[idx(clamp(Math.floor(x), 0, W - 1), clamp(Math.floor(y), 0, H - 1))].t;
+  if (t === 'water') return isWinter() ? 0.9 : 0.35;
+  if (t === 'tree' || t === 'ancient' || t === 'berry') return 0.6;
+  if (t === 'stone' || LANDMARK_TILES.has(t)) return 0.7;
+  if (t === 'road') return 1.2;
+  return 1;
+}
+function expeditionTrouble(e) {
+  const fighters = e.members.filter(v => fighting(v) > 0.12);
+  const torch = e.wood > 0;
+  const r = Math.random();
+  if (fighters.length && r < 0.32 + fighters.length * 0.1) {
+    const who = choice(fighters);
+    log(`🧭 Out in the ${e.dir}ern dark, something came for the party's light. ${who.name} drove it off.`, '', [Math.floor(e.x), Math.floor(e.y)]);
+    if (Math.random() < 0.4) e.found.push({ res: 'coin', amt: 1 + Math.floor(Math.random() * 3), text: 'a watcher\'s scrap' });
+    return;
+  }
+  const v = choice(e.members);
+  if ((v.wounds || 0) >= 1 || (!torch && Math.random() < 0.35)) {
+    e.members = e.members.filter(x => x !== v);
+    e.lostNames.push(v.name);
+    G.deathCount = (G.deathCount || 0) + 1;
+    if (G.leader && G.leader.id === v.id) { G.leader = null; G.electionDue = G.day + 4; }
+    log(`⚰️ Somewhere to the ${e.dir}, ${v.name} ${v.family} did not come back from the dark. The others say it was quick. They say it twice.`, 'death', [Math.floor(e.x), Math.floor(e.y)]);
+    discover('monster-loss');
+  } else {
+    v.wounds = (v.wounds || 0) + 1;
+    log(`🧭 To the ${e.dir}, ${v.name} is hurt — claws in the dark, beyond the torch. The party slows to carry them.`, 'death', [Math.floor(e.x), Math.floor(e.y)]);
+  }
+}
+/* what is out there to find, near the end of the road */
+function searchFinds(e) {
+  const out = [];
+  const dist = Math.hypot(e.tx - HX, e.ty - HY), far = Math.min(1, dist / 36);
+  for (let y = Math.max(0, e.ty - EXP_REACH); y <= Math.min(H - 1, e.ty + EXP_REACH); y++)
+    for (let x = Math.max(0, e.tx - EXP_REACH); x <= Math.min(W - 1, e.tx + EXP_REACH); x++) {
+      if ((x - e.tx) ** 2 + (y - e.ty) ** 2 > EXP_REACH * EXP_REACH) continue;
+      const i = idx(x, y), t = G.tiles[i];
+      const lm = LANDMARKS.find(l => l[0] === t.t);
+      if (lm && !G.lore.includes(lm[1]) && !out.some(f => f.lore === lm[1])) out.push({ lore: lm[1], at: [x, y], frag: lm[2], text: LORE[lm[1]].t.toLowerCase() });
+      if ((t.t === 'ruin' || t.t === 'derrick') && t.amt > 0) {
+        const take = Math.min(t.amt, t.t === 'derrick' ? 2 : 1 + Math.floor(Math.random() * 2));
+        t.amt -= take;
+        if (t.amt <= 0.001) { t.amt = 0; onDeplete(i); }
+        out.push({ res: 'ember', amt: take, text: t.t === 'derrick' ? 'warm coals from under the derrick' : 'embers from under old stones' });
+        if (Math.random() < 0.04 + far * 0.06) out.push({ relic: true, text: 'something wrapped in rotten cloth' });
+        if (Math.random() < 0.12) out.push({ frag: Math.random() < 0.5 ? 'registry' : 'fire', text: 'pages in a tin box' });
+      } else if (t.t === 'ancient' && Math.random() < 0.5) {
+        out.push({ res: 'ember', amt: 1, text: 'an ember from an ancient tree' });
+        t.amt -= 4; if (t.amt <= 0) onDeplete(i);
+      }
+    }
+  // and what the wild gives, more generously the further they went
+  const rolls = 1 + (Math.random() < 0.4 + far * 0.4 ? 1 : 0);
+  for (let k = 0; k < rolls; k++) {
+    const r = Math.random();
+    if (r < 0.2) out.push({ res: 'food', amt: 15 + Math.floor(Math.random() * 25 * (1 + far)), text: 'a cache of dried food someone hid and never came back for' });
+    else if (r < 0.35) out.push({ res: 'coin', amt: 8 + Math.floor(Math.random() * 18 * (1 + far)), text: 'a purse on a skeleton that has no more use for it' });
+    else if (r < 0.48) out.push({ traveller: true, text: 'a runaway, alone, who had been watching their torch for a day' });
+    else if (r < 0.58) out.push({ res: 'stone', amt: 10 + Math.floor(Math.random() * 15), text: 'dressed stone, easy to carry home' });
+    else if (r < 0.62 + far * 0.06) out.push({ frag: null, text: 'a page, pressed flat in a wall' });
+  }
+  if (!out.length) out.push({ text: 'nothing but wind and their own footprints' });
+  return out;
+}
+function returnExpedition(e) {
+  G.expeditions = G.expeditions.filter(x => x !== e);
+  for (const v of e.members) {
+    v.x = HX + 0.5 + Math.cos(v.seat) * 2; v.y = HY + 0.5 + Math.sin(v.seat) * 2;
+    v.state = 'idle'; v.dx = null; v.path = null;
+    if (v.wounds) { v.injured = G.day + 6 * v.wounds; v.wounds = 0; }
+    v.expeditions = (v.expeditions || 0) + 1;
+    G.villagers.push(v);
+  }
+  const at = [HX, HY];
+  const brought = [];
+  for (const f of e.found) {
+    if (f.res) { addRes(f.res, f.amt); brought.push(`${f.amt} ${f.res}`); }
+    else if (f.lore) { discover(f.lore, f.at); if (f.frag) findFragment(f.frag, f.at); brought.push(f.text); }
+    else if (f.relic) grantRelic(at);
+    else if (f.frag !== undefined) findFragment(f.frag, at);
+    else if (f.traveller) { const v = spawnVillager(); v.x = HX + 1; v.y = HY + 1; brought.push('a stranger'); log(`${v.name} ${v.family} came home with the party — ${f.text}.`, '', at); }
+  }
+  addRes('food', Math.floor(Math.max(0, e.food))); addRes('wood', Math.floor(Math.max(0, e.wood)));
+  const names = e.members.map(v => v.name).join(', ');
+  log(`🧭 ${names} ${e.members.length === 1 ? 'is' : 'are'} home from the ${e.dir}${e.lostNames.length ? ` — without ${e.lostNames.join(' and ')}` : ''}. They bring ${e.found.map(f => f.text).join('; ')}.`, e.lostNames.length ? 'death' : 'ember', at);
+  G.homesDirty = true;
+  assignJobs();
+  uiDirty = true;
+}
+function updateExpeditions(dtDays) {
+  for (const e of [...(G.expeditions || [])]) {
+    const n = e.members.length;
+    if (!n) {
+      G.expeditions = G.expeditions.filter(x => x !== e);
+      log(`🕯️ The light to the ${e.dir} went out, and did not come back. Whatever they found, the dark has it now.`, 'death', [Math.floor(e.x), Math.floor(e.y)]);
+      lastFewCheck();
+      continue;
+    }
+    // they live on what they carry
+    e.food -= n * EAT * dtDays;
+    e.wood -= EXP_TORCH * dtDays;
+    if (e.food < 0 && Math.random() < 0.35 * dtDays) {
+      const v = choice(e.members);
+      e.members = e.members.filter(x => x !== v); e.lostNames.push(v.name); G.deathCount = (G.deathCount || 0) + 1;
+      log(`⚰️ Far to the ${e.dir}, ${v.name} ${v.family} starved on the road. The food ran out a day too soon.`, 'death', [Math.floor(e.x), Math.floor(e.y)]);
+      continue;
+    }
+    // a torch in the dark is seen
+    if (e.wood > 0) addNotice(0.35 * dtDays);
+    // trouble finds them now and then
+    const night = phase(G.day % 1) === 'night';
+    const rate = 0.16 * (1 + (G.notice || 0) / 50) * (e.wood > 0 ? 1 : 2.6) * (night ? 1.5 : 0.7);
+    if (Math.random() < rate * dtDays) expeditionTrouble(e);
+    if (!e.members.length) continue;
+    // walk, chart, search, come home
+    if (e.phase === 'search') {
+      if (G.day >= e.until) { e.phase = 'home'; log(`🧭 The party to the ${e.dir} has finished searching and turned for home.`, '', [Math.floor(e.x), Math.floor(e.y)]); }
+      continue;
+    }
+    const [gx, gy] = e.phase === 'out' ? [e.tx + 0.5, e.ty + 0.5] : [HX + 0.5, HY + 0.5];
+    const dx = gx - e.x, dy = gy - e.y, dd = Math.hypot(dx, dy);
+    const hurt = e.members.some(v => v.wounds) ? 0.7 : 1;
+    const step = EXP_SPEED * groundSpeed(e.x, e.y) * hurt * (e.wood > 0 ? 1 : 0.8) * dtDays;
+    if (dd <= step || (e.phase === 'home' && dd < 2)) {
+      if (e.phase === 'out') {
+        e.x = gx; e.y = gy; e.phase = 'search'; e.until = G.day + EXP_SEARCH;
+        e.found.push(...searchFinds(e));
+      } else { returnExpedition(e); continue; }
+    } else { e.x += dx / dd * step; e.y += dy / dd * step; }
+    chartMark(e.x, e.y, 3.5);
+  }
+}
+
 /* ---------- fragments: the world before, a page at a time ---------- */
 const ROMAN = ['I', 'II', 'III', 'IV', 'V'];
 function threadDone(th) { const got = G.frags || []; return FRAGMENTS.every(f => f.th !== th || got.includes(f.id)); }
@@ -3053,6 +3249,7 @@ function tick(dtDays) {
       }
     }
   }
+  updateExpeditions(dtDays);
   G.chartT = (G.chartT || 0) + dtDays;
   if (G.chartT >= 0.2) { G.chartT = 0; chartReveal(); }
   updateRaid();
@@ -3097,7 +3294,7 @@ function tick(dtDays) {
   updateHappiness();
   for (const v of G.villagers) updateVillager(v, dtDays);
   G.peakPop = Math.max(G.peakPop || 0, pop());
-  if (!G.lost && !pop()) loseGame('extinct');
+  if (!G.lost && !souls()) loseGame('extinct');
 }
 
 /* ---------- new game / saves ---------- */
@@ -3110,7 +3307,7 @@ function newGame(seedStr) {
     hearth: { level: 1 },
     fire: { fuel: FUEL_MAX, lit: true },
     form: null, leader: null, electionDue: 0,
-    perks: [], relics: [], lore: [], flags: {}, event: null, debts: [], frags: [], awake: {},
+    perks: [], relics: [], lore: [], flags: {}, event: null, debts: [], frags: [], awake: {}, expeditions: [],
     happy: 60, starve: 0, gloom: 0, warnedFloor: false, homesDirty: true,
     crowded: 0, homeless: 0, mourning: 0,
     villagers: [], builds: [], monsters: [],
@@ -3175,6 +3372,7 @@ function deserialize(raw) {
       if (!v.past) v.past = v.age < ADULT_AGE + 1 ? BORN_FREE : choice(PASTS).t;     // older saves: give them a before
     }
     G.frags = G.frags || [];
+    G.expeditions = G.expeditions || [];
     chartFromString(G.chart); delete G.chart;               // the chart lives in CHART while playing
     // older saves predate fuel, hit points and monster breeds
     for (const b of G.builds) {

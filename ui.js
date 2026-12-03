@@ -294,6 +294,14 @@ function paintChartPixels() {
     for (let a = 0; a < Math.PI * 2; a += 0.5 / R) if (Math.floor(a * R / 3) % 2 === 0) put(Math.round(hx + Math.cos(a) * R), Math.round(hy + Math.sin(a) * R), P.ember);
     for (const [dx, dy, c] of [[0, -2, 1], [-1, -1, 0], [0, -1, 1], [1, -1, 0], [-1, 0, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0]]) put(hx + dx, hy + dy, P.fire[c]);
   } else for (const [dx, dy] of [[-1, 0], [0, 0], [1, 0], [0, 1]]) put(hx + dx, hy + dy, P.build);
+  // parties in the dark: the road in sepia dashes, the goal an inked X, the party a little flame
+  for (const e of G.expeditions || []) {
+    const ex = M + e.tx * S + 2, ey = M + e.ty * S + 2, len = Math.hypot(ex - hx, ey - hy);
+    for (let t = 0; t < len; t += 1) if (Math.floor(t / 3) % 2 === 0) put(Math.round(hx + (ex - hx) * t / len), Math.round(hy + (ey - hy) * t / len), P.edge);
+    for (let k = -2; k <= 2; k++) { put(ex + k, ey + k, P.mark); put(ex + k, ey - k, P.mark); }
+    const px = Math.round(M + e.x * S), py = Math.round(M + e.y * S);
+    for (const [dx, dy, c] of [[0, -1, 1], [-1, 0, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0]]) put(px + dx, py + dy, P.fire[c]);
+  }
   // a warned raid: red marks on the edge it will come from
   if (G.raid && G.raid.warned && !G.raid.spawned) {
     const r = (effLight() + 3) * S;
@@ -342,6 +350,7 @@ function drawChart() {
 }
 function openChart() {
   if (!G || modalOpen) return;
+  chartPicking = false; $('chartcanvas').classList.remove('picking'); $('sendexbtn').textContent = '🧭 Send an expedition';
   chartReveal();
   discover('chart', [HX, HY]);
   showModal('chartmodal');
@@ -417,6 +426,7 @@ function refreshUI() {
   if (totalSlots > 0) vrows += `<div>🛠️ ${working}<span class="cap">/${totalSlots}</span></div>`;
   if (kids) vrows += `<div>👶 ${kids}</div>`;
   if (militia) vrows += `<div>🛡️ ${militia}</div>`;
+  if ((G.expeditions || []).length) vrows += `<div class="exrow" data-chart="1" title="Out in the dark — open the chart">🧭 ${awayCount()} out</div>`;
   // how much the Registry has written about us — shown once it has started writing
   if (G.lore.includes('notice')) {
     const t = noticeTier(), tr = G.noticeTrend || 0;
@@ -546,6 +556,7 @@ function refreshChron() {
       `<div class="lrow"><span>Wood /day</span><span>${fmt(net('wood'))}</span></div>` +
       `<div class="lrow"><span>Noticed</span><span>${NOTICE_TIERS[noticeTier()].name} (${Math.round(G.notice || 0)}/100)${(G.noticeTrend || 0) > 1.5 ? ' ↑' : (G.noticeTrend || 0) < -1.5 ? ' ↓' : ''}</span></div>` +
       `<div class="lrow"><span>Drawing the eye</span><span>${Object.entries(glareParts()).sort((a, b) => b[1] - a[1]).filter(e => e[1] >= 0.5).slice(0, 3).map(([k, v]) => `${{ light: 'the fire', braziers: 'braziers', people: 'people', roofs: 'roofs', smoke: 'smoke' }[k]} ${Math.round(v)}`).join(' · ') || 'nothing'}</span></div>` +
+      ((G.expeditions || []).map(e => `<div class="lrow"><span>Out to the ${e.dir}</span><span>${e.members.map(v => v.name).join(', ')} · ${e.phase === 'out' ? 'outbound' : e.phase === 'search' ? 'searching' : 'coming home'} · 🌾${Math.max(0, Math.floor(e.food))} 🪵${Math.max(0, Math.floor(e.wood))}</span></div>`).join('')) +
       `<div class="lrow"><span>Daily firewood</span><span>~${(fireBurnRate() * STOKE_WOOD / STOKE_FUEL).toFixed(1)} wood/day</span></div>`;
     if (G.seen.stone) html += `<div class="lrow"><span>Stone /day</span><span>${fmt(net('stone'))}</span></div>`;
     if (G.seen.ember) html += `<div class="lrow"><span>Embers /day</span><span>${fmt(net('ember'))}</span></div>`;
@@ -988,6 +999,7 @@ window.addEventListener('keydown', e => {
       if (!$('giftmodal').classList.contains('hidden') || !$('choicemodal').classList.contains('hidden') || !$('intromodal').classList.contains('hidden')) return;
       hideModal('settingsmodal');
       hideModal('chartmodal');
+      hideModal('expedmodal');
     }
     if ((e.key === 'm' || e.key === 'M') && !$('chartmodal').classList.contains('hidden')) hideModal('chartmodal');
     return;
@@ -1739,6 +1751,19 @@ function drawScene() {
     });
   }
 
+  // expeditions out in the dark: a little knot of people around one torch
+  for (const e of G.expeditions || []) {
+    const face = facing(e, e.x), walking = e.phase !== 'search';
+    e.members.forEach((v, k) => {
+      const ox = [0, -0.55, 0.5, -0.1][k], oy = [0, 0.35, 0.3, -0.4][k];
+      const wx = (e.x + ox) * TILE, wy = (e.y + oy) * TILE + 4;
+      const child = 'adult', tunic = v.wounds ? '#8a8078' : '#8a7a5a';
+      const sp = personSprite({ tunic, hair: v.age >= ELDER_AGE ? '#cfcabd' : HAIRS[v.id % HAIRS.length] }, v.age >= ELDER_AGE ? 'elder' : child, v.sex === 'f',
+        walking ? 'walk' : 'stand', walking ? Math.floor(now / 115 + v.id * 0.37) % 4 : Math.floor(now / 900 + v.id) % 2, k === 0 && e.wood > 0 ? 'torch' : null);
+      put(wy, () => blit(ctx, sp, e.wood > 0 ? 3 : 1, wx, wy, face < 0));
+    });
+  }
+
   // the things in the dark — seen in the light or under a lookout's gaze, never in the blind dark
   for (const m of G.monsters) {
     if (!litDraw(Math.floor(m.x), Math.floor(m.y)) && !(visSrcs.length && isScouted(m.x, m.y, visSrcs))) continue;
@@ -1902,6 +1927,12 @@ function drawScene() {
     if (p.kind !== 'lantern') continue;
     const [sx, sy] = toScreen(p.x + (p.ox + 2) / TILE, p.y + (p.oy - 3) / TILE);
     sources.push({ x: sx, y: sy, r: 1.5 * TILE * cam.z, power: 0.45 * na });
+  }
+  // an expedition's torch: a small moving circle of light far out in the dark
+  for (const e of G.expeditions || []) {
+    if (e.wood <= 0) continue;
+    const [sx, sy] = toScreen(e.x - 0.5, e.y - 0.5);
+    sources.push({ x: sx, y: sy, r: 2.6 * TILE * cam.z * flickAt(e.id), power: 0.7 });
   }
   // what lookouts and scouts see: a grey, partial seeing — no warmth in it
   for (const [vx, vy, vr] of visSrcs) sources.push({ x: vx * TILE * cam.z + cam.x, y: vy * TILE * cam.z + cam.y, r: vr * TILE * cam.z, power: 0, vision: true });
@@ -2084,15 +2115,84 @@ $('feedbtn').onclick = feedHearth;
 $('settingsbtn').onclick = () => { refreshSlots(); showModal('settingsmodal'); };
 $('closesettingsbtn').onclick = () => hideModal('settingsmodal');
 $('chartbtn').onclick = openChart;
-$('closechartbtn').onclick = () => hideModal('chartmodal');
+$('closechartbtn').onclick = () => { if (chartPicking) startExpeditionPick(); hideModal('chartmodal'); };
 $('chartcanvas').addEventListener('click', e => {
   const r = e.currentTarget.getBoundingClientRect(), k = r.width / CHART_N;
   const tx = Math.floor(((e.clientX - r.left) / k - CHART_M) / CHART_S), ty = Math.floor(((e.clientY - r.top) / k - CHART_M) / CHART_S);
   if (tx < 0 || ty < 0 || tx >= W || ty >= H) return;
+  if (chartPicking) {
+    if (Math.hypot(tx - HX, ty - HY) < 8) { $('chartnote').textContent = 'That is barely past the woodpile. Somewhere further.'; return; }
+    openExpeditionPlan(tx, ty);
+    return;
+  }
   if (!CHART[ty * W + tx]) { $('chartnote').textContent = 'Unknown ground. No one has been there yet.'; return; }
   hideModal('chartmodal');
   focusCam(tx, ty);
 });
+/* ---------- planning an expedition: where, who, and what to carry ---------- */
+let chartPicking = false;
+const exPlan = { tx: 0, ty: 0, ids: [], prov: 'provisioned' };
+function startExpeditionPick() {
+  const able = G.villagers.filter(canSend).length;
+  if (able < 2) { $('chartnote').textContent = 'There are not two people fit to send. The dark will have to wait.'; return; }
+  chartPicking = !chartPicking;
+  $('chartcanvas').classList.toggle('picking', chartPicking);
+  $('sendexbtn').textContent = chartPicking ? 'Cancel' : '🧭 Send an expedition';
+  $('chartnote').textContent = chartPicking ? 'Where should they go? Click anywhere — the charted ground, or the blank.' : '';
+  if (!chartPicking) drawChart();
+}
+function openExpeditionPlan(tx, ty) {
+  chartPicking = false;
+  $('chartcanvas').classList.remove('picking');
+  $('sendexbtn').textContent = '🧭 Send an expedition';
+  hideModal('chartmodal');
+  exPlan.tx = tx; exPlan.ty = ty; exPlan.ids = suggestParty(); exPlan.prov = 'provisioned';
+  showModal('expedmodal');
+  renderExpeditionPlan();
+}
+function renderExpeditionPlan() {
+  const party = G.villagers.filter(v => exPlan.ids.includes(v.id));
+  const plan = expeditionPlan(exPlan.tx, exPlan.ty, Math.max(2, party.length));
+  const dir = dirName(exPlan.tx - HX, exPlan.ty - HY);
+  const known = CHART[idx(exPlan.tx, exPlan.ty)];
+  $('extitle').textContent = `An Expedition to the ${dir[0].toUpperCase() + dir.slice(1)}`;
+  $('exsum').innerHTML = `${Math.round(plan.d)} paces of ${known ? 'charted ground' : '<b>unknown dark</b>'} — about <b>${plan.days.toFixed(1)} days</b> there, a look round, and back. ` +
+    `Choose two to four to go. They leave their work, and the village, until they return.`;
+  $('exlist').innerHTML = G.villagers.filter(canSend).map(v => {
+    const on = exPlan.ids.includes(v.id), f = fighting(v);
+    return `<label class="exwho${on ? ' on' : ''}" data-id="${v.id}"><input type="checkbox" ${on ? 'checked' : ''}>` +
+      `<span><b>${v.name} ${v.family}</b>${f > 0.12 ? ' <span class="exf">— can fight</span>' : ''}${G.leader && G.leader.id === v.id ? ' <span class="exf">— the leader</span>' : ''}` +
+      `${v.expeditions ? ` <span class="exd">(${v.expeditions} expedition${v.expeditions > 1 ? 's' : ''})</span>` : ''}<br><span class="exd">${v.past || ''}</span></span></label>`;
+  }).join('');
+  $('exprov').innerHTML = PROVISION.map(p => {
+    const food = Math.ceil(plan.food * p.k), wood = Math.ceil(plan.wood * p.k), afford = G.res.food >= food && G.res.wood >= wood;
+    return `<button class="btn${exPlan.prov === p.id ? ' on' : ''}" data-prov="${p.id}" ${afford ? '' : 'disabled'}>${p.name} · 🌾${food} 🪵${wood}<small>${p.d}</small></button>`;
+  }).join('');
+  const p = PROVISION.find(x => x.id === exPlan.prov);
+  const food = Math.ceil(plan.food * p.k), wood = Math.ceil(plan.wood * p.k);
+  const ok = party.length >= 2 && party.length <= 4 && G.res.food >= food && G.res.wood >= wood;
+  $('exrisk').textContent = party.length >= 2 ? expeditionRisk(plan, party) : 'Two at least. No one walks into the dark alone.';
+  $('exgo').disabled = !ok;
+  $('exgo').textContent = party.length > 4 ? 'Four at most' : G.res.food < food || G.res.wood < wood ? 'Not enough in the stores' : 'Send them';
+}
+$('exlist').addEventListener('click', e => {
+  const row = e.target.closest('.exwho');
+  if (!row) return;
+  e.preventDefault();
+  const id = +row.dataset.id;
+  exPlan.ids = exPlan.ids.includes(id) ? exPlan.ids.filter(x => x !== id) : [...exPlan.ids, id];
+  renderExpeditionPlan();
+});
+$('exprov').addEventListener('click', e => { const b = e.target.closest('button[data-prov]'); if (b && !b.disabled) { exPlan.prov = b.dataset.prov; renderExpeditionPlan(); } });
+$('excancel').onclick = () => hideModal('expedmodal');
+$('exgo').onclick = () => {
+  const ex = launchExpedition(exPlan.ids, exPlan.tx, exPlan.ty, exPlan.prov);
+  if (!ex) return;
+  hideModal('expedmodal');
+  sfx('whoosh');
+};
+$('sendexbtn').onclick = startExpeditionPick;
+
 $('soundtoggle').onclick = () => { settings.sound = !settings.sound; saveSettings(); refreshSlots(); };
 $('buildbtn').onclick = () => { $('buildpop').classList.toggle('hidden'); sfx('click'); };
 $('chronbtn').onclick = () => {
@@ -2111,6 +2211,7 @@ $('chronbody').addEventListener('click', e => {
   if (el && G) { focusCam(+el.dataset.x, +el.dataset.y); if (window.innerWidth < 700) $('chronpanel').classList.add('hidden'); }
 });
 $('villagehud').addEventListener('click', e => {
+  if (G && e.target.closest('.exrow')) { openChart(); return; }
   if (G && G.raid && e.target.closest('.raidrow')) { const [x, y] = raidEdge(); focusCam(x, y); }
 });
 $('bubble').addEventListener('click', e => {
