@@ -100,6 +100,8 @@ const PERKS = [
   { id: 'quarrysongs', name: 'Quarry Songs',       desc: 'Quarries cut a third more.' },
   { id: 'masons',      name: 'Mason Kilns',        desc: 'Kilns yield twice the embers per log.' },
   { id: 'spears',      name: 'Sharp Spears',       desc: 'Your militia strike from further and never falter.' },
+  { id: 'hooded',      name: 'Hooded Flames',      desc: 'Braziers are shuttered on the dark side: they draw half the eye.' },
+  { id: 'lowsmoke',    name: 'Low Smoke',          desc: 'Damp-wood tricks and banked chimneys: the village draws less notice.' },
 ];
 
 const RELICS = [
@@ -183,6 +185,7 @@ const LORE = {
   'pasts':        { t: 'Before',              x: 'Everyone who walks in from the dark was someone else first — a clerk, a lamp-mender, a deserter. Ask them. What they were shapes what their hands are good for.' },
   'thread_registry': { t: 'The Search Is Hollow', x: 'There is no one at the desks. There has not been for years. The search runs on because nothing is left that can stop it — and a search with no one behind it can be outthought. Raids come smaller now: the village knows how the grid is walked.' },
   'thread_eyes':  { t: 'Noise and Pain',      x: 'They see by ordered light, and fire is noise, and noise is pain. Knowing it, your people build their fires ragged and loud on purpose. The light bites the watchers harder now.' },
+  'notice':       { t: 'Being Noticed',       x: 'Every light is a report. A wider fire, a lit brazier, another roof, another mouth, a chimney smoking at noon: the watchers see it, and the Registry writes it down — and a file, once open, closes slowly. The more they have written, the more often they come, the more come, and the worse the things they send. You can grow bright and fast and draw the dark, or small and quiet and slow. The ledger keeps the count.' },
   'thread_fire':  { t: 'The Keepers\' Knowledge', x: 'Embers are seeds. Your fire is the newest of a very old line — and it knows it. The Hearth asks one ember less each time it grows.' },
 };
 
@@ -1267,6 +1270,21 @@ function martialStep(v, role, dtDays, speed) {
   if (!b || !b.built || b.ruined) return false;
   unitHp(v);
   v.cd = Math.max(0, (v.cd || 0) - dtDays);
+  // a fighter down to their last strength pulls back to the fire to mend, and returns when whole
+  // (the watch, who hunt out in the dark, turn back at the first wound; militia and archers hold to the last)
+  if (role !== 'scout' && (v.hp <= (role === 'soldier' ? 2 : 1) || v.mending)) {
+    v.mending = v.hp < 3;
+    if (v.mending) {
+      v.engaged = false;
+      setDest(v, HX + 0.5 + Math.cos(v.seat) * 1.8, HY + 0.5 + Math.sin(v.seat) * 1.8);
+      if (follow(v, dtDays, speed, false)) {
+        v.state = 'mending';
+        v.mendT = (v.mendT || 0) + dtDays;
+        if (v.mendT >= 0.35 && G.res.food > 1) { v.hp = Math.min(3, v.hp + 1); v.mendT = 0; }
+      } else v.state = 'walk';
+      return true;
+    }
+  }
   if (role === 'scout') {
     // walks into the dark with a captive spark; sees, never fights
     v.wait -= dtDays;
@@ -1305,7 +1323,7 @@ function martialStep(v, role, dtDays, speed) {
       v.state = 'fight';
       if (v.cd <= 0) {
         v.cd = role === 'archer' ? 0.12 : 0.08;
-        target.hp -= 1;
+        target.hp -= role === 'soldier' ? 2 : 1;                 // the watch are trained to it; militia and archers are not
         target.hitFlash = 0.12;
         target.cd = Math.max(target.cd, 0.35);     // a blow landed breaks its rhythm
         if (role === 'archer') FX.push({ kind: 'arrow', x1: v.x, y1: v.y - 0.3, x2: target.x, y2: target.y, t: 0 });
@@ -1314,7 +1332,7 @@ function martialStep(v, role, dtDays, speed) {
         if (target.hp <= 0) killMonster(target, `is brought down by ${v.name} ${v.family}`);
         else if (MONSTER_TYPES[target.type].aggressive && td < 1.3 && role !== 'archer') {
           const safe = (has('spears') || (G.form && G.form.id === 'keep')) && Math.random() < 0.6;
-          if (!safe && Math.random() < 0.5) {
+          if (!safe && Math.random() < 0.35) {
             v.hp -= 1;
             if (v.hp <= 0) kill(v, 'fell holding the line', 'monster-loss');
           }
@@ -1405,6 +1423,8 @@ function freshThought(v) {
   if (v.state === 'resting' || v.state === 'play') opts.push(v.age < ADULT_AGE ? 'I found a beetle! It is my beetle now.' : 'Lying in the grass is also a job, if you squint.');
   if (v.lampFor != null) opts.push(v.lampWood ? 'Wood under my arm, a cold brazier ahead. Walk in the light.' : 'One of the braziers is guttering. I can feel it from here.');
   if (G.raid && G.raid.warned && !G.raid.spawned) opts.push(`They are gathering to the ${raidDir()}. Everyone keeps looking that way.`);
+  if (noticeTier() >= 3) opts.push(choice(['Keep the fire low tonight. Please.', 'They know our number now. I can feel it.', 'Every new roof is another line in their ledger.']));
+  else if (noticeTier() === 0 && G.day > 20) opts.push('Quiet out there. Quiet is good. Quiet is how we stay.');
   if (v.state === 'gather') opts.push('The fire is warm. The dark is far. This is enough.');
   if (v.state === 'sleep') opts.push('...');
   if (v.spouse != null && Math.random() < 0.5) {
@@ -1734,15 +1754,65 @@ function stoke() {
 /* ---------- monsters: three kinds of nightmare, with hit points ---------- */
 let FX = [];          // transient battle effects (arrows, flashes) — drawn by the ui, never saved
 /* the schedule of nightmares: skitters alone for three years, breakers until seven, then the hulks */
+/* ---------- being noticed ----------
+   Glare is how visible the village is right now; Notice is what the Registry has written down
+   about it. Notice climbs toward the glare over about a week and forgets it far more slowly —
+   files close slowly. Notice, not the calendar, decides how often the dark comes, how many come,
+   and what kind. */
+const NOTICE_TIERS = [
+  { at: 0,  name: 'Unnoticed', line: 'The watchers have stopped looking this way. The file on this village is gathering dust.' },
+  { at: 12, name: 'Glimpsed',  line: 'Something out there has started to look in this direction, now and then. A line in a ledger.' },
+  { at: 30, name: 'Watched',   line: 'There are eyes on the village every night now, patient and regular. A clerk somewhere has given us a number.' },
+  { at: 50, name: 'Marked',    line: 'The village has been marked. The things that come now are built for breaking, and bigger ones are being sent.' },
+  { at: 72, name: 'Hunted',    line: 'Hunted. Every report from this wood is about us. Whatever the Registry still has, it is sending.' },
+];
+const noticeTier = n => { let t = 0; for (let i = 0; i < NOTICE_TIERS.length; i++) if ((n == null ? G.notice || 0 : n) >= NOTICE_TIERS[i].at) t = i; return t; };
+/* what draws the eye, part by part — the ledger shows the same parts */
+function glareParts() {
+  const lit = G.builds.filter(b => b.type === 'torch' && b.built && !b.ruined && (b.fuel || 0) > 0);
+  const braziers = lit.filter(b => !b.eternal).length + lit.filter(b => b.eternal).length * 0.5;
+  const kilns = G.builds.filter(b => b.type === 'kiln' && b.built && !b.ruined && G.villagers.some(v => v.job === b.id)).length;
+  const chimneys = G.builds.filter(b => b.type === 'cabin' && b.built && !b.ruined && b.lvl > 1).length;
+  const roofs = G.builds.filter(b => b.built && !b.ruined && b.type !== 'torch' && b.type !== 'palisade').length;
+  const parts = {
+    light: Math.max(0, (G.fire.lit ? effLight() : 0) - 5) * 1.4,
+    braziers: braziers * (has('hooded') ? 1.25 : 2.5),
+    people: pop() * 0.8,
+    roofs: roofs * 0.35,
+    smoke: kilns * 4 + chimneys * 1.2,
+  };
+  let k = has('lowsmoke') ? 0.85 : 1;
+  if (threadDone('registry')) k *= 0.85;                     // knowing how the search is run, you hide better from it
+  for (const key of Object.keys(parts)) parts[key] *= k;
+  return parts;
+}
+const glare = () => Math.min(100, Object.values(glareParts()).reduce((a, b) => a + b, 0));
+/* once a day the Registry updates its file */
+function updateNotice() {
+  const before = noticeTier();
+  const g = glare(), n = G.notice || 0;
+  G.notice = clamp(g > n ? n + (g - n) * 0.05 : n - (n - g) * 0.015, 0, 100);
+  G.noticeTrend = g - n;                                      // which way the file is moving
+  const after = noticeTier();
+  if (after !== before) {
+    if (after >= 1) discover('notice', [HX, HY]);
+    log(`👁 ${NOTICE_TIERS[after].line}`, after > before ? 'death' : 'ember', [HX, HY]);
+    uiDirty = true;
+  }
+}
+/* raise it directly: a watcher that never reports back is itself a report */
+function addNotice(n) { G.notice = clamp((G.notice || 0) + n, 0, 100); }
 function monsterTypeForYear() {
-  const y = yearNum(), r = Math.random();
-  if (y < 3) return 'skitter';
-  if (y < 7) return r < 0.65 ? 'skitter' : 'breaker';
-  return r < 0.4 ? 'skitter' : r < 0.75 ? 'breaker' : 'hulk';
+  // the kind of thing sent depends on how much the Registry has written about you
+  const t = noticeTier(), r = Math.random();
+  if (t <= 1) return 'skitter';
+  if (t === 2) return r < 0.65 ? 'skitter' : 'breaker';
+  if (t === 3) return r < 0.55 ? 'skitter' : r < 0.95 ? 'breaker' : 'hulk';      // marked: the first of the big ones, rarely
+  return r < 0.32 ? 'skitter' : r < 0.78 ? 'breaker' : 'hulk';
 }
 function monsterPressure() {
-  // the yearly swell is gentler than it was: most of the dark's strength now arrives as raids
-  let p = 0.2 * (1 - G.fire.fuel / FUEL_MAX) + Math.min(0.4, yearNum() * 0.032);
+  // the trickle of the curious: a dim fire tempts the bold, and the more you are noticed, the more come
+  let p = 0.2 * (1 - G.fire.fuel / FUEL_MAX) + (G.notice || 0) * 0.005;
   if (!G.fire.lit) p += 1.5;
   if (evActive('howling')) p += 0.5;
   if (yearNum() >= 20) p += 2.5;          // the search is funded forever
@@ -1769,8 +1839,8 @@ function spawnMonster(forceType, opt) {
 }
 
 /* ---------- raids: the dark comes in force, from one side — and the watchful see it coming ---------- */
-const raidSize = () => Math.max(2, Math.round((2 + yearNum() * 0.8 + pop() / 8) * (threadDone('registry') ? 0.75 : 1)));
-const raidInterval = () => Math.max(5, 11 - yearNum()) + Math.random() * 4;
+const raidSize = () => Math.max(2, Math.round((2 + (G.notice || 0) * 0.09 + yearNum() * 0.25 + pop() / 10) * (threadDone('registry') ? 0.75 : 1)));
+const raidInterval = () => Math.max(4, 14 - (G.notice || 0) * 0.1 - yearNum() * 0.3) + Math.random() * 4;
 const raidDir = () => dirName(Math.cos(G.raid.ang), Math.sin(G.raid.ang));
 function raidEdge() {
   const r = effLight() + 1;
@@ -1804,7 +1874,8 @@ function updateRaid() {
   const siege = G.siege && !G.siege.done;
   if (!G.raid) {
     // raids are planned at dawn and come the following night
-    if (!siege && G.day >= (G.raidNext != null ? G.raidNext : 20) && phase(G.day % 1) === 'morning') {
+    const firstDue = G.raidNext != null ? G.raidNext : ((G.notice || 0) >= 12 ? 16 : 30);
+    if (!siege && G.day >= firstDue && phase(G.day % 1) === 'morning') {
       G.raid = { id: nextId++, ang: Math.random() * Math.PI * 2, at: Math.floor(G.day) + 1.92, size: raidSize(), warned: 0, spawned: false };
     }
     if (!G.raid) return;
@@ -1843,6 +1914,7 @@ function dropLoot(m) {
 function killMonster(m, how) {
   if (m.dead) return;
   m.dead = true;
+  if (m.type === 'hulk') addNotice(1);      // the big ones are missed when they do not report back; the small ones never are
   dropLoot(m);
   addRes('coin', 1 + Math.floor(Math.random() * 2));
   addRes('food', 2 + Math.floor(Math.random() * 3));
@@ -1991,8 +2063,9 @@ function updateMonsters(dtDays) {
         acted = true;
         break;
       } else if (m.type === 'hulk') {
-        kill(v, 'was struck down by a hulking shadow', 'monster-loss');
+        kill(v, 'was taken by a hulking shadow', 'monster-loss');
         m.lastHarm = G.day;
+        m.fleeing = true;                                   // it takes one, and carries them off into the dark
         acted = true;
         break;
       }
@@ -2654,6 +2727,22 @@ function onNewYear() {
   }
   G.homesDirty = true;
 }
+/* a watcher at the edge of the light, just looking — the choice is whether to let it */
+function watcherAtTheEdge() {
+  showChoice('👁 Something at the Edge, Looking',
+    'It does not come closer. It does not leave. A glass eye at the rim of the light, turning slowly, taking the village in — every roof, every face, every brazier. Taking notes.',
+    [
+      { n: 'Bank the fire', d: 'Smother it low for the night. It sees a dim, small, forgettable place. (The fire burns low; the village is noticed less.)', fn() {
+        G.fire.fuel = Math.min(G.fire.fuel, 22);
+        addNotice(-12);
+        log('The fire is banked to embers. The eye at the edge turns, slowly, and moves on to somewhere brighter.', 'ember', [HX, HY]);
+      } },
+      { n: 'Let it look', d: 'Let it see a village that does not hide. (The village is noticed more.)', fn() {
+        addNotice(9);
+        log('The village goes about its evening under the glass eye. By morning it is gone — and so is whatever it learned.', 'death', [HX, HY]);
+      } },
+    ]);
+}
 function onNewDay(n) {
   const sprouts = G.leader && G.leader.focus === 'wildwarden' ? 240 : 150;
   for (let i = 0; i < sprouts; i++) {
@@ -2680,6 +2769,8 @@ function onNewDay(n) {
     if (rot >= 1.5) discover('spoilage');
   }
   farmDaily();
+  updateNotice();
+  if (noticeTier() >= 2 && !G.lost && Math.random() < 0.025 + noticeTier() * 0.01) watcherAtTheEdge();
   // in the small hours, now and then, the dark does something that is not hunting
   if (n > 8 && Math.random() < 0.14) omen();
   processDebts();
