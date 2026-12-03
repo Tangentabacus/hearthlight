@@ -5,7 +5,11 @@
 
 const $ = id => document.getElementById(id);
 const canvas = $('game');
-const ctx = canvas.getContext('2d');
+const screenCtx = canvas.getContext('2d');
+// the context the scene is painted into: the screen itself, or the low-resolution pixel buffer
+let ctx = screenCtx;
+const pixCv = document.createElement('canvas');
+const pixCtx = pixCv.getContext('2d');
 // Keep darkness separate so braziers can clear it without erasing the world beneath.
 const darknessCanvas = document.createElement('canvas');
 const darknessCtx = darknessCanvas.getContext('2d');
@@ -45,7 +49,7 @@ function snapTorchAnim() {
 }
 let pulse = null;
 let chronTab = 'chron';
-let settings = { sound: true };
+let settings = { sound: true, pixel: true };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SAVE_PREFIX + 'settings') || '{}')); } catch (e) {}
 function saveSettings() { try { localStorage.setItem(SAVE_PREFIX + 'settings', JSON.stringify(settings)); } catch (e) {} }
 
@@ -571,6 +575,7 @@ function refreshBubble() {
 function refreshSlots() {
   $('setseed').textContent = G ? `${G.seedStr} (${BIOMES[G.biome] ? BIOMES[G.biome].name : ''})` : '—';
   $('soundtoggle').textContent = settings.sound ? 'On' : 'Off';
+  $('pixeltoggle').textContent = settings.pixel ? 'On' : 'Off';
   let html = '';
   for (const slot of ['1', '2', '3']) {
     const info = slotInfo(slot);
@@ -1643,6 +1648,282 @@ function ensureGround() {
   }
 }
 
+/* ---------- trails: the village's walking, worn into the earth ----------
+   Each walked tile is a soft patch of earth nudged off-centre by slow noise, joined to its worn
+   neighbours in all eight directions — so trails wander like real ones. Busy paths go to bare
+   earth and gather wheel ruts; where many converge they merge into courtyards. Cached like the
+   ground and repainted only where a tile's level of wear actually changes. */
+const trailCv = document.createElement('canvas');
+const tctx = trailCv.getContext('2d');
+let trailKey = '', trailLv = null, trailCourt = null;
+let courtyardProps = [];
+const wearLevel = w => w >= 18 ? 4 : w >= 12 ? 3 : w >= 7 ? 2 : w >= 3 ? 1 : 0;
+const hearthClear = () => 1.7 + Math.min(1.6, G.hearth.level * 0.14);   // the trodden ring around the fire
+function trailJit(x, y) {                       // where on its tile the trail actually runs
+  return [(groundPatch(x * 3 + 11, y * 3) - 0.99) * 44, (groundPatch(x * 3, y * 3 + 23) - 0.99) * 44];
+}
+function isCourt(x, y) {
+  if (Math.hypot(x - HX, y - HY) <= hearthClear()) return true;
+  if (trailLv[idx(x, y)] < 3) return false;
+  let n = 0;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const nx = x + dx, ny = y + dy;
+    if ((dx || dy) && nx >= 0 && ny >= 0 && nx < W && ny < H && trailLv[idx(nx, ny)] >= 2) n++;
+  }
+  return n >= 5;
+}
+function trailPalette(P) {
+  const earth = mixRgb([100, 86, 66], P.g, 0.3), packed = mixRgb([112, 98, 76], P.g, 0.2);
+  const sn = P.snow, slush = [118, 120, 124];
+  return {
+    trampled: mixRgb(mixRgb(P.g, earth, 0.3), slush, sn * 0.4),
+    earth: mixRgb(earth, slush, sn * 0.6),                 // in snow, the trodden line turns to grey slush
+    packed: mixRgb(packed, slush, sn * 0.55),
+    rut: mixRgb(earth, [40, 32, 24], 0.45),
+  };
+}
+function paintTrails(P, rx0, ry0, rx1, ry1) {
+  const g = tctx, T = trailPalette(P);
+  g.save();
+  g.setTransform(GS, 0, 0, GS, 0, 0);
+  g.beginPath(); g.rect(rx0 * TILE, ry0 * TILE, (rx1 - rx0) * TILE, (ry1 - ry0) * TILE); g.clip();
+  g.clearRect(rx0 * TILE, ry0 * TILE, (rx1 - rx0) * TILE, (ry1 - ry0) * TILE);
+  const ax0 = Math.max(0, rx0 - 2), ay0 = Math.max(0, ry0 - 2), ax1 = Math.min(W, rx1 + 2), ay1 = Math.min(H, ry1 + 2);
+  const centre = (x, y) => { const [jx, jy] = trailJit(x, y); return [x * TILE + 8 + jx, y * TILE + 8 + jy]; };
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  // 1 · courtyards: the trodden ground merges into one open space
+  for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+    if (!trailCourt[idx(x, y)]) continue;
+    const h = tHash(x, y);
+    g.fillStyle = css(T.packed.map(c => c * (0.95 + (h % 7) * 0.012)));
+    // each yard tile a slightly different round, nudged like the trails, so the edge never repeats
+    const [jx, jy] = trailJit(x, y);
+    g.beginPath(); g.ellipse(x * TILE + 8 + jx * 0.6, y * TILE + 8 + jy * 0.6, 9.5 + (h % 4) * 0.9, 8.8 + ((h >>> 2) % 4) * 0.9, ((h >>> 5) % 6) * 0.5, 0, 7); g.fill();
+  }
+  // 2a · barely-walked ground: the grass just lies flatter, in soft patches
+  g.fillStyle = css(T.trampled, 0.4);
+  for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+    if (trailLv[idx(x, y)] !== 1) continue;
+    const [cx, cy] = centre(x, y), h = tHash(x, y);
+    g.beginPath(); g.ellipse(cx, cy, 4 + (h % 3), 2.6 + ((h >>> 2) % 2), ((h >>> 4) % 7) * 0.45, 0, 7); g.fill();
+  }
+  // 2b · ribbons of trail, thinnest first so the busy roads lie on top
+  for (const lvPass of [2, 3, 4]) {
+    const col = T.earth;
+    const width = [0, 2.6, 3.6, 5, 6.4][lvPass];
+    g.strokeStyle = css(col, 0.8); g.fillStyle = g.strokeStyle; g.lineWidth = width;
+    for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+      const lv = trailLv[idx(x, y)];
+      if (lv < lvPass) continue;
+      const [cx, cy] = centre(x, y);
+      let linked = false;
+      for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H || trailLv[idx(nx, ny)] < lvPass) continue;
+        // a diagonal only when the corner isn't already joined the square way round
+        if (dx && dy && (trailLv[idx(x + dx, y)] >= lvPass || trailLv[idx(x, y + dy)] >= lvPass)) continue;
+        const [ex, ey] = centre(nx, ny);
+        // a slight bow in every segment, so even a straight run of tiles wanders
+        const mx = (cx + ex) / 2 + (cy - ey) * 0.12 * ((tHash(x + nx, y + ny) % 3) - 1), my = (cy + ey) / 2 + (ex - cx) * 0.12 * ((tHash(x + nx, y + ny) % 3) - 1);
+        g.beginPath(); g.moveTo(cx, cy); g.quadraticCurveTo(mx, my, ex, ey); g.stroke();
+        linked = true;
+      }
+      if (!linked) { g.beginPath(); g.arc(cx, cy, width * 0.55, 0, 7); g.fill(); }
+      // where four worn tiles meet, the middle is worn too — never a hollow ring of path
+      if (x + 1 < W && y + 1 < H && trailLv[idx(x + 1, y)] >= lvPass && trailLv[idx(x, y + 1)] >= lvPass && trailLv[idx(x + 1, y + 1)] >= lvPass) {
+        const [ex, ey] = centre(x + 1, y + 1);
+        g.beginPath(); g.arc((cx + ex) / 2, (cy + ey) / 2, width * 1.4, 0, 7); g.fill();
+      }
+    }
+  }
+  // 3 · the marks of use: ruts down the busy roads, pebbles and flagstones in the yards
+  for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+    const i = idx(x, y), lv = trailLv[i], h = tHash(x, y);
+    const [cx, cy] = centre(x, y);
+    if (lv >= 3 && !trailCourt[i]) {
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx >= W || ny >= H || trailLv[idx(nx, ny)] < 3 || trailCourt[idx(nx, ny)]) continue;
+        const [ex, ey] = centre(nx, ny), len = Math.hypot(ex - cx, ey - cy) || 1, ox = -(ey - cy) / len * 1.6, oy = (ex - cx) / len * 1.6;
+        g.strokeStyle = css(T.rut, 0.4); g.lineWidth = 0.6;
+        g.beginPath(); g.moveTo(cx + ox, cy + oy); g.lineTo(ex + ox, ey + oy); g.moveTo(cx - ox, cy - oy); g.lineTo(ex - ox, ey - oy); g.stroke();
+      }
+    }
+    if (trailCourt[i]) {
+      g.fillStyle = css(T.rut, 0.22);
+      for (let k = 0; k < 3; k++) { const hh = h >> (k * 4); g.fillRect(x * TILE + (hh % 15), y * TILE + ((hh >> 2) % 15), 1, 1); }
+      // near the fire the ground is paved, a flagstone at a time, by many hands
+      if (Math.hypot(x - HX, y - HY) <= hearthClear() + 0.5 && h % 2 === 0) {
+        g.fillStyle = css(mixRgb(T.packed, [150, 146, 140], 0.6), 0.75);
+        g.beginPath(); g.ellipse(x * TILE + 4 + (h % 8), y * TILE + 4 + ((h >> 3) % 8), 2.6, 1.8, (h % 5) * 0.6, 0, 7); g.fill();
+      }
+    }
+  }
+  g.restore();
+}
+/* the furniture of a lived-in place, chosen by what stands nearest each courtyard */
+const PROP_BY_NEIGHBOUR = {
+  storehouse: ['crates', 'barrels'], woodcutter: ['woodpile', 'block'], farm: ['hay', 'cart'], fisher: ['rack', 'barrels'],
+  cabin: ['laundry', 'flowers', 'bench'], hunter: ['hide', 'woodpile'], quarry: ['stones'], kiln: ['stones', 'woodpile'],
+  delver: ['crates', 'lantern'], forager: ['baskets', 'flowers'], muster: ['rack', 'block'], watch: ['lantern', 'barrels'],
+};
+function rebuildCourtyardProps() {
+  courtyardProps = [];
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = idx(x, y);
+    if (!trailCourt[i] || OCC[i] || G.tiles[i].t !== 'grass') continue;
+    const dh = Math.hypot(x - HX, y - HY);
+    if (dh <= hearthClear() + 0.6) continue;                      // the fire circle keeps its own furniture
+    const h = tHash(x * 7 + 3, y * 5 + 1);
+    if (h % 4 !== 0) continue;
+    let near = null, nd = 2.6;
+    for (const b of G.builds) {
+      if (!b.built || b.ruined) continue;
+      const d = Math.hypot(b.x - x, b.y - y);
+      if (d < nd && PROP_BY_NEIGHBOUR[b.type]) { nd = d; near = b.type; }
+    }
+    const pool = near ? PROP_BY_NEIGHBOUR[near] : ['bench', 'lantern', 'flowers', 'cart', 'lantern'];
+    courtyardProps.push({ x, y, kind: pool[(h >>> 3) % pool.length], h, ox: ((h >>> 6) % 7) - 3, oy: ((h >>> 9) % 5) - 2 });   // >>> : the hash is unsigned
+  }
+}
+function ensureTrails(P) {
+  if (trailCv.width !== W * TILE * GS) { trailCv.width = W * TILE * GS; trailCv.height = H * TILE * GS; trailKey = ''; }
+  const key = P.key + '|' + G.hearth.level;
+  const n = W * H;
+  if (key !== trailKey || !trailLv) {
+    trailKey = key;
+    trailLv = new Uint8Array(n); trailCourt = new Uint8Array(n);
+    for (let i = 0; i < n; i++) trailLv[i] = wearLevel(G.wear[i]);
+    for (let i = 0; i < n; i++) trailCourt[i] = isCourt(i % W, (i / W) | 0) ? 1 : 0;
+    paintTrails(P, 0, 0, W, H);
+    rebuildCourtyardProps();
+    return;
+  }
+  // only tiles whose wear crossed a level; their neighbours' courtyard status may follow
+  const changed = [];
+  for (let i = 0; i < n; i++) {
+    const lv = wearLevel(G.wear[i]);
+    if (lv !== trailLv[i]) { trailLv[i] = lv; changed.push(i); if (changed.length > 80) break; }
+  }
+  if (!changed.length) return;
+  for (const i of changed) {
+    const x = i % W, y = (i / W) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < W && ny < H) trailCourt[idx(nx, ny)] = isCourt(nx, ny) ? 1 : 0;
+    }
+    paintTrails(P, Math.max(0, x - 2), Math.max(0, y - 2), Math.min(W, x + 3), Math.min(H, y + 3));
+  }
+  rebuildCourtyardProps();
+}
+
+/* ---------- courtyard props: small, few, and shaded by the same light as everything else ---------- */
+function drawProp(p, L, now) {
+  const d = L.det, cx = p.x * TILE + 8 + p.ox, cy = p.y * TILE + 9 + p.oy, h = p.h;
+  const C = hex => lit(hex, Math.max(0.3, d));
+  castShadow(cx, cy + 2.5, 3.6, 1.4, L, 0.28);
+  switch (p.kind) {
+    case 'crates':
+      ctx.fillStyle = C('#8a6a42'); ctx.fillRect(cx - 4, cy - 2, 4.6, 4.2); ctx.fillRect(cx + 0.8, cy - 0.6, 3.8, 2.8);
+      ctx.fillStyle = C('#a8865a'); ctx.fillRect(cx - 4, cy - 2, 4.6, 0.8); ctx.fillRect(cx + 0.8, cy - 0.6, 3.8, 0.7);
+      ctx.fillStyle = C('#6a4e30'); ctx.fillRect(cx - 1.9, cy - 2, 0.6, 4.2);
+      break;
+    case 'barrels':
+      for (const [bx, by] of [[-2.2, 0], [2, 0.6]]) {
+        ctx.fillStyle = C('#7a5434'); ctx.fillRect(cx + bx - 1.8, cy + by - 2.4, 3.6, 4.2);
+        ctx.fillStyle = C('#9a7048'); ctx.beginPath(); ctx.ellipse(cx + bx, cy + by - 2.4, 1.8, 0.8, 0, 0, 7); ctx.fill();
+        ctx.fillStyle = C('#3e3a36'); ctx.fillRect(cx + bx - 1.8, cy + by - 1, 3.6, 0.5); ctx.fillRect(cx + bx - 1.8, cy + by + 0.9, 3.6, 0.5);
+      }
+      break;
+    case 'woodpile':
+      for (let k = 0; k < 5; k++) {
+        const lx = cx - 3 + (k % 3) * 2.4 + (k > 2 ? 1.2 : 0), ly = cy + (k > 2 ? -1.8 : 0);
+        ctx.fillStyle = C('#6a4a2c'); ctx.beginPath(); ctx.arc(lx, ly, 1.2, 0, 7); ctx.fill();
+        ctx.fillStyle = C('#b08a5a'); ctx.beginPath(); ctx.arc(lx, ly, 0.55, 0, 7); ctx.fill();
+      }
+      break;
+    case 'block':
+      ctx.fillStyle = C('#6a4a2c'); ctx.fillRect(cx - 2, cy - 1, 4, 3);
+      ctx.fillStyle = C('#b08a5a'); ctx.beginPath(); ctx.ellipse(cx, cy - 1, 2, 0.9, 0, 0, 7); ctx.fill();
+      ctx.strokeStyle = C('#8a7a5a'); ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(cx + 0.4, cy - 1.2); ctx.lineTo(cx + 2.6, cy - 3.6); ctx.stroke();
+      ctx.fillStyle = C('#9aa3ad'); ctx.fillRect(cx - 0.4, cy - 2, 1.4, 1);
+      break;
+    case 'hay':
+      ctx.fillStyle = C('#c8a848'); ctx.beginPath(); ctx.ellipse(cx, cy, 3.6, 2.4, 0, 0, 7); ctx.fill();
+      ctx.strokeStyle = C('#a08430'); ctx.lineWidth = 0.4; ctx.beginPath(); ctx.ellipse(cx, cy, 2.2, 1.4, 0, 0, 7); ctx.stroke();
+      break;
+    case 'cart':
+      ctx.fillStyle = C('#7a5a38'); ctx.fillRect(cx - 3.6, cy - 2.2, 6, 2.8);
+      ctx.strokeStyle = C('#5a4028'); ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(cx + 2.4, cy - 1); ctx.lineTo(cx + 5, cy + 0.6); ctx.stroke();
+      ctx.fillStyle = C('#3a2e24'); ctx.beginPath(); ctx.arc(cx - 1, cy + 1.2, 1.3, 0, 7); ctx.fill();
+      break;
+    case 'rack':
+      ctx.strokeStyle = C('#5a4028'); ctx.lineWidth = 0.7;
+      ctx.beginPath(); ctx.moveTo(cx - 3.5, cy + 2); ctx.lineTo(cx - 3.5, cy - 3); ctx.moveTo(cx + 3.5, cy + 2); ctx.lineTo(cx + 3.5, cy - 3); ctx.moveTo(cx - 3.8, cy - 3); ctx.lineTo(cx + 3.8, cy - 3); ctx.stroke();
+      ctx.fillStyle = C('#9ab0bc');
+      for (let k = 0; k < 3; k++) ctx.fillRect(cx - 2.2 + k * 2, cy - 2.8, 0.9, 2.6);
+      break;
+    case 'laundry': {
+      ctx.strokeStyle = C('#5a4028'); ctx.lineWidth = 0.6;
+      ctx.beginPath(); ctx.moveTo(cx - 4, cy + 2); ctx.lineTo(cx - 4, cy - 3.4); ctx.moveTo(cx + 4, cy + 2); ctx.lineTo(cx + 4, cy - 3.4); ctx.stroke();
+      ctx.strokeStyle = C('#c8c0b0'); ctx.lineWidth = 0.3; ctx.beginPath(); ctx.moveTo(cx - 4, cy - 3.2); ctx.quadraticCurveTo(cx, cy - 2.4, cx + 4, cy - 3.2); ctx.stroke();
+      const sway = Math.sin(now / 700 + h) * 0.3;
+      const cloths = ['#b85a4a', '#d8d0c0', '#5a7a9a', '#c8a848'];
+      for (let k = 0; k < 3; k++) { ctx.fillStyle = C(cloths[(h + k) % 4]); ctx.fillRect(cx - 3 + k * 2.4 + sway, cy - 2.9, 1.7, 2 + (k % 2) * 0.6); }
+      break;
+    }
+    case 'flowers':
+      ctx.fillStyle = C('#4a6a34'); ctx.beginPath(); ctx.ellipse(cx, cy, 3, 1.6, 0, 0, 7); ctx.fill();
+      if (d > 0.25 && season() !== 3) {
+        const pet = ['#e0c050', '#d86a7a', '#e8e0f0', '#a888d8'];
+        for (let k = 0; k < 5; k++) { const hh = h >> (k * 3); ctx.fillStyle = C(pet[(h + k) % 4]); ctx.fillRect(cx - 2.4 + (hh % 5), cy - 1.2 + ((hh >> 2) % 3) * 0.8, 1, 1); }
+      }
+      break;
+    case 'bench':
+      ctx.fillStyle = C('#6a4a2c'); ctx.beginPath(); ctx.roundRect(cx - 4, cy - 1, 8, 2, 1); ctx.fill();
+      ctx.fillStyle = C('#8a6a44'); ctx.fillRect(cx - 3.6, cy - 1, 7.2, 0.6);
+      break;
+    case 'hide':
+      ctx.strokeStyle = C('#5a4028'); ctx.lineWidth = 0.6; ctx.strokeRect(cx - 3, cy - 3.6, 6, 5);
+      ctx.fillStyle = C('#a08060'); ctx.beginPath(); ctx.ellipse(cx, cy - 1.1, 2.4, 2, 0, 0, 7); ctx.fill();
+      break;
+    case 'stones':
+      ctx.fillStyle = C('#7a7e84'); ctx.fillRect(cx - 3.4, cy - 1, 3, 2.2); ctx.fillRect(cx + 0.2, cy - 0.6, 3, 2); ctx.fillRect(cx - 1.6, cy - 2.8, 3, 1.9);
+      ctx.fillStyle = C('#9aa0a6'); ctx.fillRect(cx - 1.6, cy - 2.8, 3, 0.5);
+      break;
+    case 'baskets':
+      ctx.fillStyle = C('#9a7a48'); ctx.beginPath(); ctx.ellipse(cx, cy, 2.6, 1.8, 0, 0, Math.PI); ctx.fill(); ctx.fillRect(cx - 2.6, cy - 1, 5.2, 1);
+      ctx.fillStyle = C(season() === 3 ? '#6a5a40' : '#a83a4a'); ctx.beginPath(); ctx.ellipse(cx, cy - 1, 2.2, 0.8, 0, 0, 7); ctx.fill();
+      break;
+    case 'lantern': {
+      ctx.strokeStyle = C('#3a3430'); ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(cx, cy + 2); ctx.lineTo(cx, cy - 5); ctx.lineTo(cx + 2, cy - 5); ctx.stroke();
+      const on = artNight > 0.35;
+      ctx.fillStyle = on ? `rgba(255,214,130,${0.85 + 0.1 * Math.sin(now / 160 + h)})` : C('#5a5048');
+      ctx.fillRect(cx + 1.3, cy - 4.6, 1.6, 2);
+      if (on) { ctx.fillStyle = 'rgba(255,190,100,0.12)'; ctx.beginPath(); ctx.ellipse(cx + 2, cy + 1.5, 4, 1.8, 0, 0, 7); ctx.fill(); }
+      break;
+    }
+  }
+}
+/* the logs around the fire: the village sits closer as it grows */
+function drawFireCircle(now) {
+  const n = clamp(Math.ceil(pop() / 3), 2, 8);
+  const r = (hearthClear() - 0.45) * TILE;
+  for (let k = 0; k < n; k++) {
+    const a = k / n * Math.PI * 2 + 0.35;
+    const cx = (HX + 0.5) * TILE + Math.cos(a) * r, cy = (HY + 0.5) * TILE + Math.sin(a) * r * 0.86;
+    const L = lightAt(cx / TILE, cy / TILE);
+    castShadow(cx, cy + 1.6, 4, 1.4, L, 0.3);
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(a + Math.PI / 2);
+    ctx.fillStyle = lit('#5a3e26', Math.max(0.35, L.det)); ctx.beginPath(); ctx.roundRect(-4.2, -1.1, 8.4, 2.2, 1.1); ctx.fill();
+    ctx.fillStyle = lit('#9a7448', Math.max(0.35, L.det)); ctx.beginPath(); ctx.ellipse(-4.2, 0, 0.6, 1.1, 0, 0, 7); ctx.fill();
+    // the side that faces the fire is lit
+    ctx.fillStyle = `rgba(255,180,100,${0.15 + 0.3 * artNight})`; ctx.fillRect(-4, -1.1, 8, 0.6);
+    ctx.restore();
+  }
+}
+
 /* ---------- trees: the forest is the dark's border, so it gets the most care ---------- */
 const PINE_SHARE = { alpine: 0.8, heartwood: 0.35, coast: 0.45, lakeland: 0.3, riverlands: 0.25, meadow: 0.15 };
 const LEAVES = [                                  // spring, summer, autumn (winter: bare)
@@ -1795,9 +2076,34 @@ const grainPattern = (() => {
 })();
 const MIST = Array.from({ length: 22 }, (_, i) => ({ a: i / 22 * Math.PI * 2 + Math.random() * 0.2, d: 0.2 + Math.random() * 2.4, s: 2.2 + Math.random() * 2.6, v: (Math.random() - 0.5) * 0.02, p: Math.random() * 6 }));
 
+/* ---------- the pixel look ----------
+   Close in, the whole scene is painted into a buffer at a fraction of the screen's resolution
+   and blown up with no smoothing: every pixel a crisp block, a whole number of screen pixels
+   wide, like a 16-bit console. Far out it stays smooth so the map remains readable. The camera
+   snaps to the pixel grid while painting, so panning never makes the pixels swim. */
+const pixelSize = () => settings.pixel && cam.z >= 2 ? Math.min(4, Math.floor(cam.z)) : 1;
+let drawBase = 1, pixelMode = false;
 function draw() {
+  const ps = G ? pixelSize() : 1;
+  if (ps <= 1) { pixelMode = false; drawBase = dpr; ctx = screenCtx; drawScene(); return; }
   const cw = canvas.width / dpr, ch = canvas.height / dpr;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const bw = Math.ceil(cw / ps), bh = Math.ceil(ch / ps);
+  if (pixCv.width !== bw || pixCv.height !== bh) { pixCv.width = bw; pixCv.height = bh; }
+  const camX = cam.x, camY = cam.y;
+  cam.x = Math.round(cam.x / ps) * ps; cam.y = Math.round(cam.y / ps) * ps;
+  pixelMode = true; drawBase = 1 / ps; ctx = pixCtx;
+  try { drawScene(); }
+  finally {
+    ctx = screenCtx; cam.x = camX; cam.y = camY;
+    screenCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    screenCtx.imageSmoothingEnabled = false;
+    screenCtx.drawImage(pixCv, 0, 0, bw, bh, 0, 0, bw * ps, bh * ps);
+    screenCtx.imageSmoothingEnabled = true;
+  }
+}
+function drawScene() {
+  const cw = canvas.width / dpr, ch = canvas.height / dpr;
+  ctx.setTransform(drawBase, 0, 0, drawBase, 0, 0);
   ctx.fillStyle = '#07090d';
   ctx.fillRect(0, 0, cw, ch);
   if (!G) return;
@@ -1823,7 +2129,11 @@ function draw() {
   // the painted ground, in a single stroke
   {
     const sx = x0 * TILE, sy = y0 * TILE, sw = (x1 - x0) * TILE, sh = (y1 - y0) * TILE;
-    if (sw > 0 && sh > 0) ctx.drawImage(groundCv, sx * GS, sy * GS, sw * GS, sh * GS, sx, sy, sw, sh);
+    if (sw > 0 && sh > 0) {
+      ctx.drawImage(groundCv, sx * GS, sy * GS, sw * GS, sh * GS, sx, sy, sw, sh);
+      ensureTrails(groundPalette());
+      ctx.drawImage(trailCv, sx * GS, sy * GS, sw * GS, sh * GS, sx, sy, sw, sh);
+    }
   }
 
   // things are drawn a little past the light's edge, so the dark can swallow them gently
@@ -2063,46 +2373,6 @@ function draw() {
 
   if (lod) for (const [col, p] of farTrees) { ctx.fillStyle = col; ctx.fill(p); }
 
-  // worn paths: lean single roads — and where life truly converges, a full trodden plaza
-  ctx.lineCap = 'round';
-  const plazas = [];
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-    const wr = G.wear[idx(x, y)];
-    if (wr < 4 || !litDraw(x, y)) continue;
-    let nWorn = 0;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx, ny = y + dy;
-      if (nx >= 0 && ny >= 0 && nx < W && ny < H && G.wear[idx(nx, ny)] >= 4) nWorn++;
-    }
-    const cxp = x * TILE + 8, cyp = y * TILE + 8;
-    const strong = wr >= 12;
-    ctx.strokeStyle = strong ? 'rgba(146,116,80,0.85)' : 'rgba(122,100,74,0.5)';
-    ctx.lineWidth = strong ? 3.4 : 2;
-    let linked = false;
-    for (const [dx, dy] of [[1, 0], [0, 1]]) {
-      const nx = x + dx, ny = y + dy;
-      if (nx >= W || ny >= H) continue;
-      if (G.wear[idx(nx, ny)] >= 4) {
-        ctx.beginPath(); ctx.moveTo(cxp, cyp); ctx.lineTo(nx * TILE + 8, ny * TILE + 8); ctx.stroke();
-        linked = true;
-      }
-    }
-    if (!linked && nWorn === 0) { ctx.beginPath(); ctx.arc(cxp, cyp, ctx.lineWidth * 0.7, 0, 7); ctx.fillStyle = ctx.strokeStyle; ctx.fill(); }
-    // a true plaza is rare: deeply worn AND a real crossroads
-    if (wr >= 14 && nWorn >= 3) plazas.push([x, y]);
-  }
-  // plazas swallow their whole tile — packed earth, edge to edge, no grass seams
-  for (const [x, y] of plazas) {
-    const px = x * TILE, py = y * TILE;
-    const h = tHash(x, y);
-    ctx.fillStyle = '#8a7050';
-    ctx.fillRect(px, py, TILE, TILE);
-    ctx.fillStyle = 'rgba(0,0,0,0.08)';
-    ctx.fillRect(px + (h % 7), py + ((h >> 3) % 7), 3, 3);
-    ctx.fillStyle = 'rgba(255,255,255,0.05)';
-    ctx.fillRect(px + ((h >> 5) % 10), py + ((h >> 7) % 10), 2, 2);
-  }
-
   // light edge rings
   ctx.strokeStyle = 'rgba(240,170,80,0.12)';
   ctx.lineWidth = 1.5;
@@ -2130,6 +2400,10 @@ function draw() {
     }
     ctx.setLineDash([]);
   }
+
+  // the lived-in furniture of the courtyards, and the benches round the fire
+  for (const p of courtyardProps) if (litDraw(p.x, p.y)) drawProp(p, lightAt(p.x + 0.5, p.y + 0.5), now);
+  drawFireCircle(now);
 
   // every building throws its shadow before any of them is raised on the page
   for (const b of G.builds) {
@@ -2466,6 +2740,12 @@ function draw() {
     const [sx, sy] = toScreen(t.x, t.y);
     sources.push({ x: sx, y: sy, r: (tr + 0.5) * TILE * cam.z * flickAt(t.id), power: Math.min(1, (t.fuel || 0) / 24) });
   }
+  // courtyard lanterns: small warm pools in the village at night (seen, not gameplay light)
+  if (na > 0.35) for (const p of courtyardProps) {
+    if (p.kind !== 'lantern') continue;
+    const [sx, sy] = toScreen(p.x + (p.ox + 2) / TILE, p.y + (p.oy - 3) / TILE);
+    sources.push({ x: sx, y: sy, r: 1.5 * TILE * cam.z, power: 0.45 * na });
+  }
   // what lookouts and scouts see: a grey, partial seeing — no warmth in it
   for (const [vx, vy, vr] of visSrcs) sources.push({ x: vx * TILE * cam.z + cam.x, y: vy * TILE * cam.z + cam.y, r: vr * TILE * cam.z, power: 0, vision: true });
   // placing a brazier: show the circle it will light before it is raised
@@ -2535,11 +2815,13 @@ function draw() {
     const vg = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.45, cw / 2, ch / 2, Math.max(cw, ch) * 0.75);
     vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.35)');
     ctx.fillStyle = vg; ctx.fillRect(0, 0, cw, ch);
-    ctx.save();
-    ctx.translate((now * 0.37) % 96, (now * 0.53) % 96);
-    ctx.globalAlpha = 0.55;
-    ctx.fillStyle = grainPattern; ctx.fillRect(-96, -96, cw + 192, ch + 192);
-    ctx.restore();
+    if (!pixelMode) {                     // grain on pixel art only reads as noise
+      ctx.save();
+      ctx.translate((now * 0.37) % 96, (now * 0.53) % 96);
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = grainPattern; ctx.fillRect(-96, -96, cw + 192, ch + 192);
+      ctx.restore();
+    }
   }
   if (flakes.length) {
     ctx.fillStyle = 'rgba(235,240,248,0.6)';
@@ -2643,6 +2925,7 @@ $('feedbtn').onclick = feedHearth;
 $('settingsbtn').onclick = () => { refreshSlots(); showModal('settingsmodal'); };
 $('closesettingsbtn').onclick = () => hideModal('settingsmodal');
 $('soundtoggle').onclick = () => { settings.sound = !settings.sound; saveSettings(); refreshSlots(); };
+$('pixeltoggle').onclick = () => { settings.pixel = !settings.pixel; saveSettings(); refreshSlots(); };
 $('buildbtn').onclick = () => { $('buildpop').classList.toggle('hidden'); sfx('click'); };
 $('chronbtn').onclick = () => {
   const p = $('chronpanel');
@@ -2678,6 +2961,7 @@ function resetViewState() {
   FX = [];
   critters.length = 0; arrows.length = 0;
   groundKey = '';                    // a different world needs its ground repainted
+  trailKey = '';
 }
 function afterLoad() {
   resetViewState();
