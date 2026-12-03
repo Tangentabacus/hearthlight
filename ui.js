@@ -290,6 +290,11 @@ function refreshUI() {
   if (totalSlots > 0) vrows += `<div>🛠️ ${working}<span class="cap">/${totalSlots}</span></div>`;
   if (kids) vrows += `<div>👶 ${kids}</div>`;
   if (militia) vrows += `<div>🛡️ ${militia}</div>`;
+  // how much the Registry has written about us — shown once it has started writing
+  if (G.lore.includes('notice')) {
+    const t = noticeTier(), tr = G.noticeTrend || 0;
+    vrows += `<div class="noticerow n${t}" title="Being noticed: how much the watchers have written about the village. Light, braziers, people, roofs and smoke draw the eye; it forgets slowly.">👁 ${NOTICE_TIERS[t].name}${tr > 1.5 ? ' ↑' : tr < -1.5 ? ' ↓' : ''}</div>`;
+  }
   if (G.raid && G.raid.spawned) {
     const left = G.monsters.filter(m => m.raid === G.raid.id).length;
     vrows += `<div class="raidrow" data-raid="1" title="Show me">⚔️ raid · ${left} left</div>`;
@@ -412,6 +417,8 @@ function refreshChron() {
       `<div class="lrow"><span>Contentment</span><span>${G.happy}/100</span></div>` +
       `<div class="lrow"><span>Food /day</span><span>${fmt(net('food'))}</span></div>` +
       `<div class="lrow"><span>Wood /day</span><span>${fmt(net('wood'))}</span></div>` +
+      `<div class="lrow"><span>Noticed</span><span>${NOTICE_TIERS[noticeTier()].name} (${Math.round(G.notice || 0)}/100)${(G.noticeTrend || 0) > 1.5 ? ' ↑' : (G.noticeTrend || 0) < -1.5 ? ' ↓' : ''}</span></div>` +
+      `<div class="lrow"><span>Drawing the eye</span><span>${Object.entries(glareParts()).sort((a, b) => b[1] - a[1]).filter(e => e[1] >= 0.5).slice(0, 3).map(([k, v]) => `${{ light: 'the fire', braziers: 'braziers', people: 'people', roofs: 'roofs', smoke: 'smoke' }[k]} ${Math.round(v)}`).join(' · ') || 'nothing'}</span></div>` +
       `<div class="lrow"><span>Daily firewood</span><span>~${(fireBurnRate() * STOKE_WOOD / STOKE_FUEL).toFixed(1)} wood/day</span></div>`;
     if (G.seen.stone) html += `<div class="lrow"><span>Stone /day</span><span>${fmt(net('stone'))}</span></div>`;
     if (G.seen.ember) html += `<div class="lrow"><span>Embers /day</span><span>${fmt(net('ember'))}</span></div>`;

@@ -29,6 +29,7 @@
   #villagehud .raidrow{color:var(--bad); pointer-events:auto; cursor:pointer; animation:raidpulse 1.6s ease-in-out infinite;}
   @keyframes raidpulse{50%{opacity:0.55;}}
   body.frozen #villagehud .raidrow{animation-play-state:paused;}      /* paused means everything */
+  #villagehud .noticerow{color:var(--dim);} #villagehud .noticerow.n2{color:#d8c070;} #villagehud .noticerow.n3{color:#e0904a;} #villagehud .noticerow.n4{color:var(--bad);}
   .sbtn{background:transparent; color:var(--dim); border:1px solid transparent; border-radius:7px;
     padding:3px 8px; cursor:pointer; font-size:13px; transition:color .15s, background .15s;}
   .sbtn:hover{color:var(--text);}
@@ -214,7 +215,7 @@
 <div class="hud" id="villagehud"></div>
 
 <div id="statusbar"></div>
-<div id="gameversion" aria-label="Game version">Hearthlight · v2026.12.03.5</div>
+<div id="gameversion" aria-label="Game version">Hearthlight · v2026.12.03.6</div>
 <div id="toasts"></div>
 
 <div class="hud" id="hearthhud">
@@ -319,8 +320,8 @@
   </div>
 </div>
 
-<script src="game.js?v=18"></script>
-<script src="art.js?v=18"></script>
-<script src="ui.js?v=18"></script>
+<script src="game.js?v=19"></script>
+<script src="art.js?v=19"></script>
+<script src="ui.js?v=19"></script>
 </body>
 </html>
