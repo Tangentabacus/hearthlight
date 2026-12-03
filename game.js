@@ -57,7 +57,7 @@ const BUILDS = {
   hunter:     { name: "Hunter's Lodge",    emoji: '🏹', cost: { wood: 12 },            slots: 2, unlock: 2, color: '#7a6a4a', work: 2,   desc: 'Game runs where the trees grow thick.' },
   farm:       { name: 'Farm',              emoji: '🌾', cost: { wood: 12 },            slots: 4, unlock: 2, color: '#8a7a30', work: 2.5, desc: 'Break ground, sow, wait, reap. The field sets the schedule.' },
   storehouse: { name: 'Storehouse',        emoji: '📦', cost: { wood: 22 },            slots: 0, unlock: 2, color: '#5d5d6e', work: 3,   desc: 'Room to keep more than you need — for a while.' },
-  delver:     { name: "Delvers' Camp",     emoji: '🏮', cost: { wood: 25 },            slots: 2, unlock: 2, color: '#7a5a85', work: 2.5, near: 'ruin', desc: 'Old places hold old fire. And older things.' },
+  delver:     { name: "Delvers' Camp",     emoji: '🏮', cost: { wood: 25 },            slots: 2, unlock: 2, color: '#7a5a85', work: 2.5, near: ['ruin', 'derrick', 'vault'], desc: 'Old places hold old fire. And older things.' },
   lookout:    { name: 'Lookout Tower',     emoji: '🔭', cost: { wood: 12 },            slots: 1, unlock: 2, color: '#6a6048', work: 2,   desc: 'No flame — just a long ladder and younger eyes. Sees far into the dark, and sees a raid gathering a full day before it comes. Protects nothing.' },
   muster:     { name: 'Muster Green',      emoji: '🪤', cost: { wood: 10 },            slots: 2, unlock: 2, color: '#7a6048', work: 1.5, desc: 'Clubs and courage. Militia guard what is being hurt — they do not go looking.' },
   quarry:     { name: 'Quarry',            emoji: '⛏️', cost: { wood: 16 },            slots: 2, unlock: 3, color: '#707a85', work: 2.5, near: 'stone', desc: 'Stone, for those willing to break it loose.' },
@@ -77,7 +77,7 @@ const MONSTER_TYPES = {
   breaker: { hp: 4, speed: 130, lightDmg: 8,  tolerance: 0.3,  aggressive: true,  lightFloor: 1, name: 'a breaker' },
   hulk:    { hp: 6, speed: 55,  lightDmg: 3,  tolerance: 0.85, aggressive: true,  name: 'a hulking shadow' },
 };
-const GATHER_KINDS = { woodcutter: ['ancient', 'tree'], forager: ['berry'], quarry: ['stone'], delver: ['derrick', 'ruin'], fisher: ['fish', 'water'] };
+const GATHER_KINDS = { woodcutter: ['ancient', 'tree'], forager: ['berry'], quarry: ['stone'], delver: ['derrick', 'vault', 'ruin'], fisher: ['fish', 'water'] };
 
 const PERKS = [
   { id: 'greenthumb',  name: 'Green Thumb',        desc: 'Crops come in a third heavier.' },
@@ -172,7 +172,80 @@ const LORE = {
   'lm_pylon':     { t: 'The Iron Tree',       x: 'A tower of rusted lattice, taller than any pine, holding up nothing. It carried light once — not firelight, the other kind. The kind that could be measured, metered, and switched off. It was switched off.' },
   'lm_derrick':   { t: 'The Black Derrick',   x: 'It drank from the deep and fed the engines of the old world until the old world stopped. The delvers swear the ground beneath is still warm — embers, of a sort, that never knew a tree. Whatever the regime became, it began with things like this.' },
   'lm_hulk':      { t: 'The Husk',            x: 'A carriage of rusted metal with no horse and seats for six. Someone fled in it once, the same direction you did, with the same number of people. It got this far. You got further.' },
+  'lm_mast':      { t: 'The Listening Mast',  x: 'A thin steel spire guyed to the rock, still humming. Put an ear to the cable and you hear them: clicks, counts, coordinates — the watchers talking to a station that never answers. Bring light to its foot and someone can sit there and listen.' },
+  'lm_coldhearth':{ t: 'The Cold Hearth',     x: 'A ring of blackened stones, a stack of wood gone to moss, a clay pot with its lid still on. Someone kept a fire here, once, against the same dark. Then they did not. Bring your light to it and see if it remembers.' },
+  'lm_vault':     { t: 'The Sealed Door',     x: 'A steel door set flat into the hillside, stencilled with a registry crest and a number. No handle on the outside. The ground around it is warm — warmer than any ruin. Delvers will want at it.' },
+  'lm_statue':    { t: 'The Faceless Statue', x: 'A figure in a long coat, one arm raised to point at nothing. Someone chiselled the face off, carefully, a long time ago. There is a plaque, also chiselled blank. Whoever it was, the world decided to forget them on purpose.' },
+  'fragments':    { t: 'Fragments',           x: 'Paper survives the strangest things. Ledger pages, tags, manuals, a child\'s drawing — the old world talking about itself in pieces. Collect enough and the pieces start to agree with each other. That is when it gets frightening.' },
+  'omens':        { t: 'Omens',               x: 'Some nights the dark does something that is not hunting. Nobody agrees on what it means. Everybody remembers.' },
+  'pasts':        { t: 'Before',              x: 'Everyone who walks in from the dark was someone else first — a clerk, a lamp-mender, a deserter. Ask them. What they were shapes what their hands are good for.' },
+  'thread_registry': { t: 'The Search Is Hollow', x: 'There is no one at the desks. There has not been for years. The search runs on because nothing is left that can stop it — and a search with no one behind it can be outthought. Raids come smaller now: the village knows how the grid is walked.' },
+  'thread_eyes':  { t: 'Noise and Pain',      x: 'They see by ordered light, and fire is noise, and noise is pain. Knowing it, your people build their fires ragged and loud on purpose. The light bites the watchers harder now.' },
+  'thread_fire':  { t: 'The Keepers\' Knowledge', x: 'Embers are seeds. Your fire is the newest of a very old line — and it knows it. The Hearth asks one ember less each time it grows.' },
 };
+
+/* ---------- the hidden story: fragments of the world before, told in three threads ----------
+   each thread is found in order, so the story unfolds rather than spoils itself */
+const THREADS = {
+  registry: { name: 'The Registry',   icon: '📒', boon: 'Raids come smaller.' },
+  eyes:     { name: 'The Glass Eyes', icon: '👁️', boon: 'The light bites the watchers harder.' },
+  fire:     { name: 'The Old Fire',   icon: '🔥', boon: 'The Hearth asks one ember less.' },
+};
+const FRAGMENTS = [
+  { id: 'r1', th: 'registry', t: 'Form 7-C, water-damaged', x: '"…all households shall present light-bearing objects for metering: candles, lamps, matches, lenses, polished metal. Unmetered light is a theft from the common dark and will be recovered."' },
+  { id: 'r2', th: 'registry', t: 'A clerk\'s margin note',   x: '"Quota short again. They want forty names a week found. I have begun finding names that were never lost. God forgive the arithmetic."' },
+  { id: 'r3', th: 'registry', t: 'Budget memorandum',        x: '"Recovery Division funding is proportional to open files. An open file is worth more than a closed one. Under no circumstances close files."' },
+  { id: 'r4', th: 'registry', t: 'A page from the active file', x: 'Six names, three households, flagged UNMETERED FLAME SUSPECTED. Your names. Beneath them, in a different hand: "Let them go. Please. Let one file stay open forever." No one in the village knows who wrote it.' },
+  { id: 'r5', th: 'registry', t: 'The last line of the Registry', x: '"There is no one left at the desks. The machines keep the files now. They will look for you until the sun goes out, because there is no one left who can tell them to stop." Unsigned.' },
+  { id: 'e1', th: 'eyes', t: 'A maintenance tag',            x: 'Stamped tin, prised from inside one of the fallen: UNIT — PATIENT CLASS — FIELD RECOVERY. And smaller: DO NOT EXPOSE OPTICS TO OPEN FLAME.' },
+  { id: 'e2', th: 'eyes', t: 'Operator\'s manual, page 3',   x: '"The unit sees by ordered light — metered, regular, steady. Irregular sources (fire) produce noise the unit cannot resolve. Under noise the unit will exhibit degradation consistent with pain. This is acceptable."' },
+  { id: 'e3', th: 'eyes', t: 'A field report',               x: '"Units have begun returning to stations that are no longer staffed. They wait at the doors. They have been waiting for some time. Advise." No reply is attached.' },
+  { id: 'e4', th: 'eyes', t: 'A child\'s drawing',            x: 'Crayon on registry paper: a tall glass-eyed thing, and a small person holding its hand. Underneath, carefully: "MINE WAS KIND. IT LET US GO."' },
+  { id: 'e5', th: 'eyes', t: 'Recall order, never sent',     x: '"ALL UNITS: CEASE RECOVERY. RETURN TO —" The rest is blank. The order was written. There was no one left to send it.' },
+  { id: 'f1', th: 'fire', t: 'A primer page',                x: 'Big letters for small readers: "FIRE BELONGS TO EVERYONE. SIT CLOSE. TELL A STORY. PASS THE COAL ON." Someone has drawn a little flame in the margin, the way you would draw a friend.' },
+  { id: 'f2', th: 'fire', t: 'The coal-keepers',             x: 'Before the meters there were people who carried live coals from village to village in clay pots, so that no hearth ever had to be lit from nothing. The regime called them smugglers. They called themselves keepers.' },
+  { id: 'f3', th: 'fire', t: 'Seeds',                        x: 'Embers are not wood that refuses to cool. They are coals the keepers buried — under trees, under roads, under the foundations of the old world — for whoever would need them next. You are whoever.' },
+  { id: 'f4', th: 'fire', t: 'The cold hearths',             x: 'Not every keeper made it. Out in the dark there are rings of stone where a fire was kept, and then was not. "Bring light to a cold hearth," the page says, "and it remembers what it was."' },
+  { id: 'f5', th: 'fire', t: 'The keepers\' last instruction', x: '"When a fire has been fed enough coals from enough old hearths, it stops needing wood. It stops needing anyone. Then it is the dark\'s turn to be afraid."' },
+];
+
+/* ---------- the dark does things that are not hunting ---------- */
+const OMENS = [
+  { id: 'name',       msg: v => `In the small hours the dark says a name — clearly, in a clerk's flat voice. It is ${v ? v.name + '\'s' : 'someone\'s'} old registry number. No one sleeps after that.`, fx() { G.gloom = (G.gloom || 0) + 0.6; } },
+  { id: 'secondfire', msg: () => `Far off to the ${dirName(Math.cos(G.day * 7), Math.sin(G.day * 7))}, a second fire burns for one night and is gone by morning. Someone else ran. The village leaves a light in that window for them.`, fx() { G.omenArrivals = (G.omenArrivals || 0) + 1; } },
+  { id: 'ring',       msg: () => 'All night the watchers stand in a perfect ring at the edge of the light, facing outward. Guarding something. Or waiting for an order that does not come.' },
+  { id: 'dream',      msg: () => 'Every child in the village dreams the same dream: a fire under the ground, breathing slowly, the way a sleeper breathes. In the morning there is a warm coal on the hearthstone.', when: () => G.villagers.some(v => v.age < ADULT_AGE), fx() { addRes('ember', 1); } },
+  { id: 'lights',     msg: () => 'For an hour the night sky fills with moving lights in perfect rows, sliding north. Then nothing. The elders will not say what they were — only that they used to be many more.' },
+  { id: 'ash',        msg: () => 'Grey snow tonight. It is not snow. It is ash. Something very large burned, very far away.', when: () => isWinter() },
+  { id: 'kindling',   msg: () => 'In the morning there is a bundle on the woodpile that no one put there: dry kindling, tied with red registry tape.', fx() { addRes('wood', 12); } },
+  { id: 'chalk',      msg: () => 'Overnight, someone counted the roofs. There is a chalk number on every door. No one admits to it. The numbers are correct.', when: () => G.builds.some(b => b.type === 'cabin' && b.built), fx() { G.gloom = (G.gloom || 0) + 0.4; } },
+  { id: 'quiet',      msg: () => 'No watchers tonight. None at all. The silence is worse than the eyes ever were.', fx() { G.quietUntil = G.day + 0.3; } },
+  { id: 'page',       msg: () => 'A page blows out of the dark and settles in the fire. It does not burn. Someone fishes it out with tongs.', fx() { findFragment(null, [HX, HY]); } },
+  { id: 'hum',        msg: () => 'The ground hums tonight, below hearing — the elders feel it in their teeth. The iron tree is singing its old song, they say, to no one.', when: () => G.lore.includes('lm_pylon') },
+  { id: 'reflection', msg: () => 'The water by the dock shows a fire burning where there is none. A tall hearth, and people around it, and one of them waving.', when: () => G.builds.some(b => b.type === 'fisher' && b.built) },
+  { id: 'kindness',   msg: () => 'At dawn a watcher is found standing at the very edge of the light, quite still, beside a sleeping child who wandered out. It does not move as she is carried home. Then it is gone.', when: () => G.frags && G.frags.includes('e4') },
+];
+
+/* ---------- who they were before the flight ---------- */
+const PASTS = [
+  { t: 'Kept the Registry\'s ledgers. Knows how the search is run.', apt: 'lookout' },
+  { t: 'Mended streetlamps until the meters came for them.', apt: 'lamplighter' },
+  { t: 'A forester, back when forests had owners.', apt: 'woodcutter' },
+  { t: 'Grew rationed wheat under rationed light.', apt: 'farm' },
+  { t: 'Ran nets on the reservoir, before it was fenced.', apt: 'fisher' },
+  { t: 'A gamekeeper on an estate that no longer exists.', apt: 'hunter' },
+  { t: 'Cut stone for a ministry façade. Never saw it finished.', apt: 'quarry' },
+  { t: 'Worked the deep archives. Can read the old script.', apt: 'delver' },
+  { t: 'A kiln-hand at the glassworks where the eyes were made. Does not talk about it.', apt: 'kiln' },
+  { t: 'Deserted from the Recovery Division. Will not say what they recovered.', apt: 'watch' },
+  { t: 'A night-market cook. Can make soup from anything, and has.', apt: 'forager' },
+  { t: 'Swept floors in the map office. Remembers the maps.', apt: 'garrison' },
+  { t: 'Taught the old fire-songs at a village school, once too often.', apt: 'muster' },
+  { t: 'Nobody. Truly — slipped through at birth and never had a number.', apt: null },
+  { t: 'Born in the dark to people who ran before. Has never seen a meter.', apt: null },
+];
+const FOUNDER_PASTS = [0, 1, 9, 8, 7, 12];          // the six who ran first: a ledger-keeper, a lamp-mender, a deserter…
+const BORN_FREE = 'Born free, under no registry. Has no number, and never will.';
 
 const NAMES = ['Abel','Anya','Bram','Cora','Dane','Edda','Finn','Greta','Hale','Ines','Joren','Kara','Liv','Milo','Nessa','Odo','Petra','Quinn','Rolf','Sif','Tova','Ulf','Vera','Wren','Ysolt','Zane','Beck','Hazel','Iver','Sten','Maren','Oskar','Runa','Tilde','Eira','Falk'];
 const SURNAMES = ['Ashdown','Brierley','Coldbrook','Dunmore','Elmwright','Fenwick','Greyloft','Hollowell','Irontree','Kindler','Larkspur','Mossvale','Nightfield','Oakhart','Pinewick','Rimeworth','Stonebrace','Thornby','Underbough','Wickfield','Shiningrock'];
@@ -209,7 +282,7 @@ const lightR = () => BASE_LIGHT + (G.hearth.level - 1) * 3 + (has('oldroads') ? 
 const effLight = () => G.fire.lit
   ? Math.max(5, Math.round(lightR() * (0.45 + 0.55 * Math.min(1, G.fire.fuel / 75))))
   : 4;
-const hearthCost = () => 4 + (G.hearth.level - 1) * 2 + Math.max(0, G.hearth.level - 4) * 2;
+const hearthCost = () => Math.max(2, 4 + (G.hearth.level - 1) * 2 + Math.max(0, G.hearth.level - 4) * 2 - (threadDone('fire') ? 1 : 0));
 const pop = () => G.villagers.length;
 const evActive = id => G.event && G.event.id === id && G.day < G.event.until;
 const buildAt = (x, y) => { const o = OCC[idx(x, y)]; return o && o < 999999 ? G.builds.find(b => b.id === o - 1) || null : null; };
@@ -267,7 +340,7 @@ function isScouted(x, y, srcs) {
   return false;
 }
 function feedBrazier(b) {
-  if (b.type !== 'torch' || !b.built || b.ruined) return false;
+  if (b.type !== 'torch' || !b.built || b.ruined || b.eternal) return false;
   if (G.res.wood < 5 || (b.fuel || 0) > 26) return false;
   G.res.wood -= 5;
   G.flow.woodOut = (G.flow.woodOut || 0) + 5;
@@ -591,6 +664,20 @@ function genMap(seedStr) {
     const s = farSpot();
     if (s) { tiles[idx(s[0], s[1])].t = 'hulk'; tiles[idx(s[0], s[1])].amt = 0; }
   }
+  // stranger remnants, far out in the dark: every map hides at least two, in its own order
+  // (drawn after everything above, so older seeds keep the worlds they always had)
+  const strange = ['mast', 'coldhearth', 'vault', 'statue'];
+  for (let i = strange.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [strange[i], strange[j]] = [strange[j], strange[i]]; }
+  let placedStrange = 0;
+  for (const kind of strange) {
+    if (placedStrange >= 2 && rng() < 0.5) continue;
+    const s = farSpot();
+    if (!s) continue;
+    const t = tiles[idx(s[0], s[1])];
+    if (['road', 'pylon', 'derrick', 'hulk', ...strange].includes(t.t)) continue;   // never bury one remnant under another
+    t.t = kind; t.amt = kind === 'vault' ? 16 : 0;
+    placedStrange++;
+  }
   return tiles;
 }
 
@@ -599,7 +686,7 @@ function walkableTile(x, y, opt) {
   if (x < 0 || y < 0 || x >= W || y >= H) return false;
   const t = G.tiles[idx(x, y)];
   if (t.t === 'water' && !isWinter()) return false;
-  if (t.t === 'stone' || t.t === 'ruin' || t.t === 'pylon' || t.t === 'derrick' || t.t === 'hulk') return false;
+  if (t.t === 'stone' || t.t === 'ruin' || LANDMARK_TILES.has(t.t)) return false;
   if (OCC[idx(x, y)]) return false;
   if (!opt.dark && !isLit(x, y)) return false;
   return true;
@@ -689,7 +776,8 @@ function spawnVillager(o) {
   const a = Math.random() * Math.PI * 2, r = effLight() - 1;
   const v = {
     id: nextId++,
-    name: o.name || choice(NAMES),
+    // a name no one living already answers to, while there are any left
+    name: o.name || choice(NAMES.filter(n => !G.villagers.some(x => x.name === n))) || choice(NAMES),
     family: o.family || choice(SURNAMES),
     sex: o.sex || (Math.random() < 0.5 ? 'm' : 'f'),
     age: o.age != null ? o.age : ADULT_AGE + Math.random() * 8,
@@ -703,6 +791,13 @@ function spawnVillager(o) {
     equipped: false, workTi: null,
     seat: Math.random() * Math.PI * 2, wait: 0,
   };
+  // who they were before: the born-free have no before; everyone else's hands remember it
+  if (v.age < ADULT_AGE) v.past = BORN_FREE;
+  else {
+    const p = PASTS[o.past != null ? o.past : Math.floor(Math.random() * PASTS.length)];
+    v.past = p.t;
+    if (p.apt) v.apt[p.apt] = +Math.min(1.5, (v.apt[p.apt] || 1) + 0.2).toFixed(2);
+  }
   G.villagers.push(v);
   return v;
 }
@@ -1286,10 +1381,19 @@ function onDeplete(ti) {
   else if (t.t === 'derrick') {
     t.t = 'hulk'; t.amt = 0;     // drained dry, the husk remains
     log('The derrick gives up its last warmth. The iron stays, cold now, like everything the old world left.', '', [ti % W, Math.floor(ti / W)]);
+    findFragment('fire', [ti % W, Math.floor(ti / W)]);
+  } else if (t.t === 'vault') {
+    t.t = 'ruin'; t.amt = 0;     // the door stands open on an empty room
+    const at = [ti % W, Math.floor(ti / W)];
+    log('🗝️ The Sealed Door gives at last. Inside: a dry room, a desk, a chair pushed back as if someone just stood up, and filing cabinets — row after row of files. Every one of them open.', 'ember', at);
+    grantRelic(at);
+    findFragment('registry', at); findFragment('registry', at);
   } else if (t.t === 'ruin') {
     t.t = 'grass'; t.amt = 0;
     // the ones who came before left more than ruins
-    if (Math.random() < 0.35) grantRelic([ti % W, Math.floor(ti / W)]);
+    const at = [ti % W, Math.floor(ti / W)];
+    if (Math.random() < 0.35) grantRelic(at);
+    if (Math.random() < 0.5) findFragment(Math.random() < 0.5 ? 'registry' : 'fire', at);
   } else if (t.t === 'ancient') {
     t.t = 'grass'; t.amt = 0;
     log('An ancient tree falls — its heartwood holds embers.', '', [ti % W, Math.floor(ti / W)]);
@@ -1597,7 +1701,7 @@ function spawnMonster(forceType, opt) {
 }
 
 /* ---------- raids: the dark comes in force, from one side — and the watchful see it coming ---------- */
-const raidSize = () => Math.round(2 + yearNum() * 0.8 + pop() / 8);
+const raidSize = () => Math.max(2, Math.round((2 + yearNum() * 0.8 + pop() / 8) * (threadDone('registry') ? 0.75 : 1)));
 const raidInterval = () => Math.max(5, 11 - yearNum()) + Math.random() * 4;
 const raidDir = () => dirName(Math.cos(G.raid.ang), Math.sin(G.raid.ang));
 function raidEdge() {
@@ -1607,7 +1711,8 @@ function raidEdge() {
 function raidWatchers() {
   const lookout = G.builds.some(b => b.type === 'lookout' && b.built && !b.ruined && !b.halt && G.villagers.some(v => v.job === b.id));
   const scout = G.villagers.some(v => roleOf(v) === 'scout');
-  return { lookout, scout, full: lookout || scout };
+  const mast = !!G.flags.mastAwake;                       // the watchers' own chatter gives them away
+  return { lookout, scout, mast, full: lookout || scout || mast };
 }
 /* who has seen it? lookouts and scouts see it a day out, size and all; the village animal smells it at dusk */
 function watchRaid() {
@@ -1617,7 +1722,7 @@ function watchRaid() {
   if (R.warned < 2 && w.full) {
     R.warned = 2;
     const when = G.day < Math.floor(R.at) ? 'tomorrow night' : 'tonight';
-    log(`🔭 ${w.lookout ? 'A shout from the lookout' : 'A scout comes running'}: a pack of ${R.size} gathering in the ${raidDir()}. They will come ${when}.`, 'death', raidEdge());
+    log(`🔭 ${w.lookout ? 'A shout from the lookout' : w.scout ? 'A scout comes running' : 'The listener at the mast comes running'}: a pack of ${R.size} gathering in the ${raidDir()}. They will come ${when}.`, 'death', raidEdge());
     discover('raids', raidEdge());
     sfx('bell'); uiDirty = true;
   } else if (R.warned < 1 && G.pet && G.day >= R.at - 0.3) {
@@ -1677,6 +1782,8 @@ function killMonster(m, how) {
   const nm = MONSTER_TYPES[m.type].name;
   log(`${nm[0].toUpperCase() + nm.slice(1)} ${how}. Wire and a glass eye, under the mist.`, '', [Math.floor(m.x), Math.floor(m.y)]);
   discover('monster-slain');
+  // what is inside them is written on, sometimes
+  if (Math.random() < ({ hulk: 0.6, breaker: 0.12, skitter: 0.03 }[m.type] || 0)) findFragment('eyes', [Math.floor(m.x), Math.floor(m.y)]);
   if (G.siege && !G.siege.done) G.siege.kills = (G.siege.kills || 0) + 1;
 }
 function updateMonsters(dtDays) {
@@ -1688,7 +1795,7 @@ function updateMonsters(dtDays) {
     if (siege && ph === 'night') expected += dtDays * (10 + pop() / 2) / 0.4;
     // year one: one or two at most; more each year after
     const cap2 = siege ? 30 : relentless ? 12 : Math.min(10, 1 + Math.ceil(yearNum() / 2));
-    if (Math.random() < expected && G.monsters.length < cap2) spawnMonster();
+    if (Math.random() < expected && G.monsters.length < cap2 && !(G.day < (G.quietUntil || 0))) spawnMonster();
   }
   for (const m of G.monsters) {
     if (m.dead) continue;
@@ -1699,7 +1806,7 @@ function updateMonsters(dtDays) {
     const br = brightnessAt(m.x, m.y);
     m.burning = br > 0.1;
     if (br > 0.05) {
-      let dmg = def.lightDmg * br * dtDays;
+      let dmg = def.lightDmg * br * dtDays * (threadDone('eyes') ? 1.3 : 1);
       if (def.lightFloor && m.hp - dmg < def.lightFloor) dmg = Math.max(0, m.hp - def.lightFloor);
       m.hp -= dmg;
       if (m.hp <= 0) { killMonster(m, 'comes apart in the light, mid-stride'); continue; }
@@ -1892,6 +1999,89 @@ function grantRelic(loc) {
   uiDirty = true;
 }
 
+/* ---------- fragments: the world before, a page at a time ---------- */
+const ROMAN = ['I', 'II', 'III', 'IV', 'V'];
+function threadDone(th) { const got = G.frags || []; return FRAGMENTS.every(f => f.th !== th || got.includes(f.id)); }
+/* the next unread page of a thread (or of any thread still open) — returns false once the story is all told */
+function findFragment(th, loc) {
+  G.frags = G.frags || [];
+  const open = Object.keys(THREADS).filter(k => !threadDone(k));
+  if (!open.length) return false;
+  if (!th || threadDone(th)) th = choice(open);
+  const f = FRAGMENTS.find(x => x.th === th && !G.frags.includes(x.id));
+  G.frags.push(f.id);
+  discover('fragments', loc);
+  const n = FRAGMENTS.filter(x => x.th === th).indexOf(f);
+  log(`📜 ${THREADS[th].name}, fragment ${ROMAN[n]} — “${f.t}.” ${f.x}`, 'frag', loc);
+  sfx('chime');
+  if (threadDone(th)) {
+    discover('thread_' + th, loc);
+    log(`${THREADS[th].icon} The thread of ${THREADS[th].name} is whole at last. ${THREADS[th].boon}`, 'ember', loc);
+  }
+  uiDirty = true;
+  return true;
+}
+
+/* ---------- landmarks: the old world, half-swallowed — seen from afar, woken by light ---------- */
+const LANDMARKS = [
+  ['road', 'lm_road', 'registry'], ['pylon', 'lm_pylon', 'registry'], ['derrick', 'lm_derrick', 'fire'], ['hulk', 'lm_hulk', 'registry'],
+  ['mast', 'lm_mast', 'eyes'], ['coldhearth', 'lm_coldhearth', 'fire'], ['vault', 'lm_vault', null], ['statue', 'lm_statue', 'registry'],
+];
+const LANDMARK_TILES = new Set(['pylon', 'derrick', 'hulk', 'mast', 'coldhearth', 'vault', 'statue']);
+/* what happens when your light finally reaches one */
+const AWAKEN = {
+  mast(at) {
+    G.flags.mastAwake = true;
+    log('🗼 Someone carries a lantern to the foot of the Listening Mast and sits with an ear to the cable. Clicks, counts, coordinates. From now on no raid will come unannounced — the watchers tell each other where they are going.', 'ember', at);
+  },
+  coldhearth(at) {
+    const t = tile(at[0], at[1]);
+    t.t = 'grass'; t.amt = 0;
+    G.builds.push({ id: nextId++, type: 'torch', x: at[0], y: at[1], tx: null, halt: false, lvl: 1, built: true, progress: BUILDS.torch.work,
+      bornAt: G.day, maxCrew: null, rush: false, phase: null, hp: B_HP, fuel: 30, eternal: true });
+    rebuildOcc();
+    addRes('ember', 3);
+    log('🔥 Your light touches the Cold Hearth — and it catches. No one lit it. The old coals under the moss simply remember. It burns without wood, and it will not go out. In the clay pot: three embers, wrapped in a keeper\'s cloth.', 'ember', at);
+    sfx('whoosh');
+  },
+  statue(at) {
+    G.flags.statueAwake = true;
+    log('🗿 The village walks out to the Faceless Statue in the new light and stands a long time. No one suggests carving it a face. Whoever it was, the forgetting was a gift — and the village gives it again, and goes home lighter.', 'ember', at);
+  },
+};
+function checkLandmarks() {
+  G.awake = G.awake || {};
+  let srcs = null;
+  for (const [tt, loreId, th] of LANDMARKS) {
+    const seen = G.lore.includes(loreId);
+    if (G.flags['no_' + loreId] || (seen && (!AWAKEN[tt] || G.awake[tt]))) continue;
+    let found = null;
+    for (let y = 0; y < H && !found; y++) for (let x = 0; x < W; x++) {
+      if (G.tiles[idx(x, y)].t === tt) { found = [x, y]; break; }
+    }
+    if (!found) { if (!seen) G.flags['no_' + loreId] = true; continue; }    // not on this map at all
+    const lit = isLit(found[0], found[1]);
+    if (!seen && (lit || isScouted(found[0], found[1], srcs || (srcs = visionSources())))) {
+      discover(loreId, found);
+      if (th) findFragment(th, found);
+    }
+    if (lit && AWAKEN[tt] && !G.awake[tt]) { G.awake[tt] = true; AWAKEN[tt](found); }
+  }
+}
+
+/* ---------- omens ---------- */
+function omen() {
+  const pool = OMENS.filter(o => !o.when || o.when());
+  G.omensSeen = G.omensSeen || [];
+  const fresh = pool.filter(o => !G.omensSeen.includes(o.id));
+  const o = choice(fresh.length ? fresh : pool);
+  G.omensSeen.push(o.id);
+  if (G.omensSeen.length > 7) G.omensSeen.shift();
+  discover('omens');
+  log(`🌒 ${o.msg(pop() ? choice(G.villagers) : null)}`, 'omen', [HX, HY]);
+  if (o.fx) o.fx();
+}
+
 /* ---------- trader (comes from the dark, leaves by another road) ---------- */
 function traderSpot() { return [HX + 3, HY]; }
 function edgePoint() {
@@ -2003,6 +2193,8 @@ function rollDeals() {
   const unowned = RELICS.filter(r => !G.relics.includes(r.id));
   G.trader.relic = unowned.length && Math.random() < 0.4 ? choice(unowned).id : null;
   G.trader.relicPrice = Math.round((55 + G.relics.length * 30) / tradeFair());
+  // and sometimes a bundle of old paper, which he does not read and you should
+  G.trader.pages = (G.frags || []).length < FRAGMENTS.length && Math.random() < 0.5;
   return true;
 }
 function doTrade(res, dir) {
@@ -2013,6 +2205,14 @@ function doTrade(res, dir) {
       if (G.res.coin < cost) return;
       G.res.coin -= cost;
       showGiftModal();
+      sfx('click'); uiDirty = true;
+    } else if (res === 'pages' && dir === 'buy' && G.trader.pages) {
+      const cost = Math.round(22 / tradeFair());
+      if (G.res.coin < cost) return;
+      G.res.coin -= cost;
+      G.trader.pages = false;
+      log('The trader hands over a bundle of old paper tied with string. "Kindling," he says. It is not.', '', [Math.floor(G.trader.x), Math.floor(G.trader.y)]);
+      findFragment(null, [Math.floor(G.trader.x), Math.floor(G.trader.y)]);
       sfx('click'); uiDirty = true;
     } else if (res === 'relic' && dir === 'buy' && G.trader.relic) {
       if (G.res.coin < G.trader.relicPrice) return;
@@ -2098,7 +2298,7 @@ function gestate(dtDays) {
         const pb = p.job != null ? byId(p.job) : null;
         if (pb && apt[pb.type]) apt[pb.type] = +Math.min(1.5, apt[pb.type] * 1.08).toFixed(2);
       }
-      const c = spawnVillager({ name: choice(NAMES), family: v.family, age: 0, apt, mom: v.id });
+      const c = spawnVillager({ family: v.family, age: 0, apt, mom: v.id });
       const home = v.home != null ? byId(v.home) : null;
       if (home) { c.x = home.x + 0.5; c.y = home.y + 0.5; c.home = v.home; }
       log(`👶 A child, ${c.name} ${c.family}, was born under the ${v.family} roof.`, '', home ? [home.x, home.y] : null);
@@ -2252,21 +2452,6 @@ function updatePetDaily() {
   }
 }
 
-/* ---------- the old world, half-swallowed: landmark discovery ---------- */
-function checkLandmarks() {
-  const want = [['road', 'lm_road'], ['pylon', 'lm_pylon'], ['derrick', 'lm_derrick'], ['hulk', 'lm_hulk']];
-  if (want.every(([, l]) => G.lore.includes(l) || G.flags['no_' + l])) return;
-  for (const [tt, loreId] of want) {
-    if (G.lore.includes(loreId) || G.flags['no_' + loreId]) continue;
-    let found = null;
-    for (let y = 0; y < H && !found; y++) for (let x = 0; x < W; x++) {
-      if (G.tiles[idx(x, y)].t === tt) { found = [x, y]; break; }
-    }
-    if (!found) { G.flags['no_' + loreId] = true; continue; }    // not on this map at all
-    if (isLit(found[0], found[1]) || isScouted(found[0], found[1], visionSources())) discover(loreId, found);
-  }
-}
-
 /* ---------- happiness, seasons, years, days ---------- */
 function updateHappiness() {
   if (pop() === 0) { G.happy = 50; return; }
@@ -2285,7 +2470,8 @@ function updateHappiness() {
   if (G.form && G.form.id === 'temple') h += G.form.tier > 1 ? 10 : 6;
   if (G.leader && G.leader.focus === 'keeper') h += 6;
   if (G.leader && G.leader.focus === 'broker') h -= 4;
-  if (G.pet) h += 4;                                   // someone warm who asks for nothing
+  if (G.pet) h += 4;
+  if (G.flags.statueAwake) h += 4;                    // the faceless one, left faceless                                   // someone warm who asks for nothing
   if (evActive('minstrel')) h += 10;
   if (evActive('howling')) h -= 6;
   if (G.monsters.length) h -= 4;
@@ -2322,7 +2508,7 @@ function onNewSeason(s, dayIndex) {
     let sources = 0;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const t = tile(x, y);
-      if ((t.t === 'ancient' || t.t === 'ruin' || t.t === 'derrick') && t.amt > 0 && isLit(x, y)) sources++;
+      if ((t.t === 'ancient' || t.t === 'ruin' || t.t === 'derrick' || t.t === 'vault') && t.amt > 0 && isLit(x, y)) sources++;
     }
     if (sources === 0) {
       addRes('ember', 1);
@@ -2354,9 +2540,11 @@ function onNewYear() {
   else if (pop() < 6 && G.happy >= 20) arrivals = 1;
   if (has('beacon')) arrivals += 1;
   if (G.form && G.form.id === 'hall') arrivals += 1;
+  arrivals += G.omenArrivals || 0; G.omenArrivals = 0;
   const free = housingCap() - pop();
   arrivals = Math.min(arrivals, Math.max(0, free));
   if (pop() < 3) arrivals = Math.max(arrivals, 2);
+  if (arrivals > 0) discover('pasts');
   for (let i = 0; i < arrivals; i++) {
     const v = spawnVillager();
     // sometimes the road brings two together
@@ -2410,6 +2598,8 @@ function onNewDay(n) {
     if (rot >= 1.5) discover('spoilage');
   }
   farmDaily();
+  // in the small hours, now and then, the dark does something that is not hunting
+  if (n > 8 && Math.random() < 0.14) omen();
   processDebts();
   updatePetDaily();
   checkLandmarks();
@@ -2533,6 +2723,11 @@ function feedHearth() {
   if (unlocked.length) log(`New craft remembered: ${unlocked.join(', ')}.`);
   sfx('whoosh');
   buildBuildMenu();
+  // at certain sizes the fire seems to remember things it never saw
+  if (G.hearth.level === 3 || G.hearth.level === 6 || G.hearth.level === 9) {
+    log('The flames stand up tall for a moment and show shapes in them — clay pots, hands passing coals. Afterwards there is a page in the ash that was not there before.', '', [HX, HY]);
+    findFragment('fire', [HX, HY]);
+  }
   if (G.hearth.level === 4) { discover('forms'); chooseForm(); return; }
   if (G.hearth.level === 8 && G.form) {
     G.form.tier = 2;
@@ -2567,14 +2762,15 @@ function placeInfo(type, x, y) {
   if (OCC[idx(x, y)]) return { ok: false, why: 'occupied' };
   const def = BUILDS[type];
   if (def.near) {
+    const nears = [].concat(def.near);
     let found = false;
     for (const [dx, dy] of OFFS) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
       const nt = G.tiles[idx(nx, ny)];
-      if (nt.t === def.near && (def.near === 'water' || nt.amt > 0)) { found = true; break; }
+      if (nears.includes(nt.t) && (nt.t === 'water' || nt.amt > 0)) { found = true; break; }
     }
-    if (!found) return { ok: false, why: `needs ${def.near === 'stone' ? 'a stone outcrop' : def.near === 'water' ? 'deep water' : 'ruins'} within reach` };
+    if (!found) return { ok: false, why: `needs ${nears[0] === 'stone' ? 'a stone outcrop' : nears[0] === 'water' ? 'deep water' : 'ruins or old-world remnants'} within reach` };
   }
   if (!canAfford(costOf(type))) return { ok: false, why: 'cannot afford' };
   return { ok: true, why: '' };
@@ -2634,6 +2830,7 @@ function tick(dtDays) {
   // braziers burn their own small bellies of wood — and no one feeds them but you
   for (const b of G.builds) {
     if (b.type !== 'torch' || !b.built || b.ruined || (b.fuel || 0) <= 0) continue;
+    if (b.eternal) { b.fuel = 30; continue; }       // a remembered fire eats nothing
     b.fuel -= 1.2 * dtDays;
     if (b.fuel <= 0) {
       b.fuel = 0;
@@ -2697,7 +2894,7 @@ function newGame(seedStr) {
     hearth: { level: 1 },
     fire: { fuel: 80, lit: true },
     form: null, leader: null, electionDue: 0,
-    perks: [], relics: [], lore: [], flags: {}, event: null, debts: [],
+    perks: [], relics: [], lore: [], flags: {}, event: null, debts: [], frags: [], awake: {},
     happy: 60, starve: 0, gloom: 0, warnedFloor: false, homesDirty: true,
     crowded: 0, homeless: 0, mourning: 0,
     villagers: [], builds: [], monsters: [],
@@ -2712,8 +2909,9 @@ function newGame(seedStr) {
   // three pairs — six of you — out the service gate before dawn, off the registry
   const fams = [];
   while (fams.length < 3) { const s = choice(SURNAMES); if (!fams.includes(s)) fams.push(s); }
+  const founders = [...FOUNDER_PASTS];
   for (const fam of fams) {
-    const a = spawnVillager({ family: fam, sex: 'f' }), b = spawnVillager({ family: fam, sex: 'm' });
+    const a = spawnVillager({ family: fam, sex: 'f', past: founders.shift() }), b = spawnVillager({ family: fam, sex: 'm', past: founders.shift() });
     a.spouse = b.id; b.spouse = a.id; a.bearer = true;
   }
   G.biome = biomeOf(seedStr);
@@ -2743,7 +2941,11 @@ function deserialize(raw) {
   if (G.flags.electionOpen) G.flags.electionOpen = false;
   if (!G.wear || G.wear.length !== W * H) G.wear = new Array(W * H).fill(0);
   // crafts added since the save was made: everyone starts as a plain hand at them
-  for (const v of G.villagers) { v.apt = v.apt || {}; for (const j of JOB_TYPES) if (v.apt[j] == null) v.apt[j] = 1; }
+  for (const v of G.villagers) {
+    v.apt = v.apt || {}; for (const j of JOB_TYPES) if (v.apt[j] == null) v.apt[j] = 1;
+    if (!v.past) v.past = v.age < ADULT_AGE + 1 ? BORN_FREE : choice(PASTS).t;     // older saves: give them a before
+  }
+  G.frags = G.frags || [];
   // older saves predate fuel, hit points and monster breeds
   for (const b of G.builds) {
     if (b.built && b.hp == null) b.hp = B_HP;

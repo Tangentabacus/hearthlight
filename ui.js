@@ -217,7 +217,7 @@ function showChoice(title, text, options) {
 function showVictory() {
   const deaths = G.log.filter(e => e.cls === 'death').length;
   showChoice('🌅 THE ETERNAL FLAME',
-    `Year ${yearNum()}. ${pop()} souls. ${G.relics.length} relics recovered, ${G.lore.length} truths learned, ${deaths} losses endured. The fire your six travellers lit will never go out. The chronicle is complete — and the village goes on.`,
+    `Year ${yearNum()}. ${pop()} souls. ${G.relics.length} relics recovered, ${(G.frags || []).length} of ${FRAGMENTS.length} pages of the world before, ${G.lore.length} truths learned, ${deaths} losses endured.${(G.frags || []).includes('f5') ? ' The keepers would have known this fire. In a way, they lit it.' : ''} The fire your six travellers lit will never go out. The chronicle is complete — and the village goes on.`,
     [{ n: 'Keep playing', d: 'There is always another spring.', fn() {} }]);
 }
 
@@ -348,6 +348,24 @@ function refreshChron() {
     }
   } else if (chronTab === 'lore') {
     let html = '';
+    // the hidden story: what you have, and the shape of what you have not
+    const got = G.frags || [];
+    if (got.length) {
+      html += `<div class="lore frags"><div class="lt">📜 Fragments of the world before · ${got.length}/${FRAGMENTS.length}</div>`;
+      for (const [th, T] of Object.entries(THREADS)) {
+        const pages = FRAGMENTS.filter(f => f.th === th);
+        const have = pages.filter(f => got.includes(f.id)).length;
+        if (!have) { html += `<div class="fthread"><div class="fth dim">${T.icon} ${T.name} — <i>no pages yet</i></div></div>`; continue; }
+        html += `<div class="fthread"><div class="fth">${T.icon} ${T.name} <span class="fcount">${have}/${pages.length}</span>${have === pages.length ? ` <span class="fdone">✦ ${T.boon}</span>` : ''}</div>`;
+        pages.forEach((f, i) => {
+          html += got.includes(f.id)
+            ? `<div class="frag"><b>${ROMAN[i]}. ${f.t}</b><br>${f.x}</div>`
+            : `<div class="frag missing">${ROMAN[i]}. <i>— a page still out in the dark —</i></div>`;
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+    }
     if (G.relics.length) {
       html += `<div class="lore"><div class="lt">🏺 Relics held</div><div class="lx">${G.relics.map(r => { const x = RELICS.find(q => q.id === r); return `<b>${x.name}</b> — ${x.desc}`; }).join('<br>')}</div></div>`;
     }
@@ -459,11 +477,12 @@ function refreshBubble() {
       }
       if (b.type === 'torch') {
         const f2 = b.fuel || 0;
-        const lbl = f2 > 20 ? 'burning strong' : f2 > 8 ? 'burning steady' : f2 > 0 ? 'wants wood, badly' : 'cold and dark — its circle belongs to the night';
+        const lbl = b.eternal ? 'remembered — it needs no wood' : f2 > 20 ? 'burning strong' : f2 > 8 ? 'burning steady' : f2 > 0 ? 'wants wood, badly' : 'cold and dark — its circle belongs to the night';
         inner += `<div class="srow"><span>The flame</span><b>${lbl}</b></div>`;
         const net = brazierNetwork();
         const coming = G.villagers.find(v => v.lampFor === b.id);
-        if (coming) inner += `<div class="sdesc">🪔 ${coming.name} is on the way with wood.</div>`;
+        if (b.eternal) inner += `<div class="sdesc">A keeper's hearth, relit by your light. It will burn until the world ends — but it can still be broken.</div>`;
+        else if (coming) inner +=`<div class="sdesc">🪔 ${coming.name} is on the way with wood.</div>`;
         else if (net.reach.has(b.id)) inner += `<div class="sdesc">On the chain of light${G.builds.some(p => p.type === 'lamplighter' && p.built && !p.ruined) ? ' — lamplighters will keep it fed.' : '. A Lamplighter\'s Post would keep it fed.'}</div>`;
         else inner += `<div class="sdesc" style="color:var(--bad)">Cut off — the chain of light is broken before it. No one can walk here; only you can feed it.</div>`;
       }
@@ -483,7 +502,7 @@ function refreshBubble() {
         inner += `<div class="srow"><span>Battered</span><b>${Math.ceil(b.hp)}/${B_HP} — hands will mend it</b></div>`;
       }
       const btns = [];
-      if (b.type === 'torch') btns.push(`<button class="btn" id="feedtorchbtn" ${G.res.wood < 5 || (b.fuel || 0) > 26 ? 'disabled' : ''}>Feed it (🪵5)</button>`);
+      if (b.type === 'torch' && !b.eternal) btns.push(`<button class="btn" id="feedtorchbtn" ${G.res.wood < 5 || (b.fuel || 0) > 26 ? 'disabled' : ''}>Feed it (🪵5)</button>`);
       if (b.type === 'garrison') btns.push(`<button class="btn" id="troopbtn">${b.troop === 'scout' ? '→ Bows' : '→ Scouts'}</button>`);
       if (maxSlots) btns.push(`<button class="btn" id="haltbtn">${b.halt ? 'Resume' : 'Halt'}</button>`);
       if (b.lvl === 1 && !['torch', 'palisade'].includes(b.type)) {
@@ -491,7 +510,7 @@ function refreshBubble() {
         btns.push(`<button class="btn" id="upbtn" ${canAfford(uc) ? '' : 'disabled'}>★ ${Object.entries(uc).map(([k, v]) => `${RES_ICON[k]}${v}`).join(' ')}</button>`);
       }
       if (GATHER_KINDS[b.type] || b.type === 'hunter') btns.push(`<button class="btn" id="focusbtn">${uiMode === 'focus' ? 'Tap the map…' : 'Move work'}</button>`);
-      btns.push(`<button class="btn" id="demobtn">Dismantle</button>`);
+      if (!b.eternal) btns.push(`<button class="btn" id="demobtn">Dismantle</button>`);
       inner += `<div class="srow">${btns.join('')}</div>`;
       wire = () => {
         const ftb = $('feedtorchbtn'); if (ftb) ftb.onclick = () => feedBrazier(b);
@@ -524,6 +543,7 @@ function refreshBubble() {
     const knacks = JOB_TYPES.filter(j => (v.apt[j] || 1) >= 1.15);
     inner = `<h3>${v.age < ADULT_AGE ? '👶' : '🧍'} ${v.name} ${v.family}</h3>` +
       `<div class="sdesc">${stage} · ${job} · ${v.state}${v.pregnant > 0 ? ' · with child' : ''}${sp2 ? ` · bound to ${sp2.name}` : ''}</div>` +
+      (v.past ? `<div class="past">${v.past}</div>` : '') +
       `<div class="thought">“${thoughtFor(v)}”</div>` +
       (vrole && vrole !== 'scout' ? `<div class="sdesc">Stands at ${'♥'.repeat(Math.max(1, Math.ceil(v.hp != null ? v.hp : 3)))}${'♡'.repeat(Math.max(0, 3 - Math.ceil(v.hp != null ? v.hp : 3)))} — mends with a bed and a meal.</div>` : '') +
       (knacks.length ? `<div class="sdesc">A knack for: ${knacks.map(j => BUILDS[j].name).join(', ')}</div>` : '') +
@@ -739,6 +759,14 @@ function hoverStatus() {
     stone: 'A stone outcrop', water: isWinter() ? 'Ice — solid enough to walk' : (t.fish && t.amt > 3 ? 'Something moves beneath the water' : 'Deep water'),
     ruin: 'Old ruins. Something faintly warm beneath.',
     ancient: 'An ancient tree. It glows from within.',
+    road: 'Cracked black stone, too straight for nature. The old road.',
+    pylon: 'The iron tree. It carried the other kind of light, once.',
+    derrick: t.amt > 0 ? 'The black derrick. The ground beneath is warm.' : 'The black derrick, drained cold.',
+    hulk: 'A husk of rusted metal with seats for six.',
+    mast: G.flags.mastAwake ? 'The Listening Mast. Someone sits at its foot, listening.' : 'A steel needle, humming. Something is talking along its wires.',
+    coldhearth: 'A ring of blackened stones. A fire was kept here, once. Bring it light.',
+    vault: t.amt > 0 ? 'A sealed steel door with a registry crest. Warm. Delvers could open it.' : 'The vault, standing open. Every file inside it open too.',
+    statue: 'A figure pointing at nothing. Its face has been carefully removed.',
   };
   let s = names[t.t] ?? '';
   const b = buildAt(x, y);
@@ -886,7 +914,8 @@ const BIOME_STYLE = {
   meadow:     { grass: ['#2d3b1e', '#33401d', '#3b3c1c', '#4f5760'], water: '#17354c' },
 };
 const bstyle = () => BIOME_STYLE[G.biome] || BIOME_STYLE.heartwood;
-const TILE_BG = { tree: '#222f1c', berry: '#27331f', stone: '#33363c', ruin: '#2b2a33', ancient: '#1c332c', road: '#3c3c42', pylon: '#2b3326', derrick: '#332f2a', hulk: '#2f3328' };
+const TILE_BG = { tree: '#222f1c', berry: '#27331f', stone: '#33363c', ruin: '#2b2a33', ancient: '#1c332c', road: '#3c3c42', pylon: '#2b3326', derrick: '#332f2a', hulk: '#2f3328',
+  mast: '#2a2f30', coldhearth: '#2c2a26', vault: '#2e3034', statue: '#2c3029' };
 const tHash = (x, y) => ((x * 73856093) ^ (y * 19349663)) >>> 0;
 
 function hexLerp(a, b, t) {
@@ -1524,6 +1553,50 @@ function draw() {
       ctx.fillRect(px + 5, py + 4.5, 2.4, 2.4); ctx.fillRect(px + 8.6, py + 4.5, 2.4, 2.4);   // dark windows
       ctx.fillStyle = '#2a2a30';
       ctx.beginPath(); ctx.arc(px + 4.5, py + 13, 1.6, 0, 7); ctx.arc(px + 11.5, py + 13, 1.6, 0, 7); ctx.fill();
+    } else if (t.t === 'mast') {
+      // a needle of steel on guy-wires, with one red light that still blinks
+      ctx.strokeStyle = 'rgba(140,150,160,0.35)'; ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(px + 8, py - 10); ctx.lineTo(px + 1, py + 14); ctx.moveTo(px + 8, py - 10); ctx.lineTo(px + 15, py + 14); ctx.stroke();
+      ctx.strokeStyle = '#7d868e'; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(px + 8, py + 15); ctx.lineTo(px + 8, py - 12); ctx.stroke();
+      ctx.lineWidth = 0.6;
+      for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(px + 6.4, py + 11 - i * 6); ctx.lineTo(px + 9.6, py + 11 - i * 6); ctx.stroke(); }
+      if ((now / 1400 + (h % 7) / 7) % 1 < 0.12) {
+        ctx.fillStyle = 'rgba(255,60,50,0.95)';
+        ctx.beginPath(); ctx.arc(px + 8, py - 12.5, 1.1, 0, 7); ctx.fill();
+      }
+      if (G.flags.mastAwake) {              // the listener's stool and lantern at its foot
+        ctx.fillStyle = 'rgba(255,200,100,0.6)'; ctx.beginPath(); ctx.arc(px + 11.5, py + 12.5, 1.3, 0, 7); ctx.fill();
+      }
+    } else if (t.t === 'coldhearth') {
+      // a ring of blackened stones around old moss, a lidded clay pot
+      ctx.fillStyle = 'rgba(70,90,50,0.6)';
+      ctx.beginPath(); ctx.arc(px + 8, py + 9, 3.6, 0, 7); ctx.fill();
+      ctx.fillStyle = '#4a4640';
+      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; ctx.fillRect(px + 8 + Math.cos(a) * 5.4 - 1.2, py + 9 + Math.sin(a) * 4.4 - 1, 2.4, 2); }
+      ctx.fillStyle = '#7a5038'; ctx.beginPath(); ctx.ellipse(px + 13.5, py + 3.5, 1.8, 2.2, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#5d3c2a'; ctx.fillRect(px + 12, py + 1, 3, 1);
+      // something under the moss, very faintly, still warm
+      ctx.fillStyle = `rgba(255,120,50,${0.08 + 0.07 * Math.sin(now / 1100 + h)})`;
+      ctx.beginPath(); ctx.arc(px + 8, py + 9, 2, 0, 7); ctx.fill();
+    } else if (t.t === 'vault') {
+      // a steel door set flat into the hillside
+      ctx.fillStyle = '#3c4048';
+      ctx.beginPath(); ctx.moveTo(px, py + 15); ctx.quadraticCurveTo(px + 8, py - 2, px + 16, py + 15); ctx.fill();
+      ctx.fillStyle = '#6a7078'; ctx.fillRect(px + 4.5, py + 6, 7, 9);
+      ctx.strokeStyle = '#4a5058'; ctx.lineWidth = 0.7; ctx.strokeRect(px + 4.5, py + 6, 7, 9);
+      ctx.beginPath(); ctx.arc(px + 8, py + 10.5, 1.8, 0, 7); ctx.stroke();      // the crest
+      if (t.amt > 0) { ctx.fillStyle = `rgba(255,140,60,${0.18 + 0.1 * Math.sin(now / 800 + h)})`; ctx.fillRect(px + 4.5, py + 14.2, 7, 0.8); }
+    } else if (t.t === 'statue') {
+      // a figure in a long coat pointing at nothing; the face is gone
+      ctx.fillStyle = '#5a5e5a';
+      ctx.fillRect(px + 3.5, py + 12, 9, 3);                                      // plinth
+      ctx.beginPath(); ctx.moveTo(px + 5.5, py + 12); ctx.lineTo(px + 6.5, py + 1); ctx.lineTo(px + 9.5, py + 1); ctx.lineTo(px + 10.5, py + 12); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(px + 8, py - 1, 2, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#5a5e5a'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(px + 9, py + 3); ctx.lineTo(px + 14.5, py - 3); ctx.stroke();
+      ctx.fillStyle = 'rgba(30,30,30,0.5)'; ctx.fillRect(px + 7, py - 2, 2, 1.8);   // the chiselled scar
+      if (G.flags.statueAwake) { ctx.fillStyle = 'rgba(200,190,150,0.5)'; ctx.fillRect(px + 4.5, py + 13.2, 1, 1); ctx.fillRect(px + 10.5, py + 13.4, 1, 1); }
     }
     // scouted ground: seen, not held — grey and unprotected
     if (tileScouted) {
@@ -1650,6 +1723,11 @@ function draw() {
       ctx.fillStyle = '#7a6038';
       for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(px + 2.5 + i * 4.5, py + 3); ctx.lineTo(px + 4 + i * 4.5, py); ctx.lineTo(px + 5.5 + i * 4.5, py + 3); ctx.fill(); }
     } else if (b.type === 'torch') {
+      if (b.eternal) {
+        // the keepers' ring of stones, around a fire no one lit
+        ctx.fillStyle = '#4a4640';
+        for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; ctx.fillRect(px + 8 + Math.cos(a) * 5.6 - 1.2, py + 10 + Math.sin(a) * 3.6 - 1, 2.4, 2); }
+      }
       ctx.fillStyle = '#54401f'; ctx.fillRect(px + 7, py + 5, 2.5, 9);
       const tf = b.fuel || 0;
       if (tf > 0) {
@@ -1974,6 +2052,10 @@ function traderRows() {
       `<button class="btn" data-trade="${r}" data-dir="buy" ${G.res.coin < buyPrice(r) || caps()[r] - G.res[r] < g2.unit || (r === 'ember' && G.trader.emberSold) ? 'disabled' : ''}>Buy ${buyPrice(r)}🪙</button></span></div>`;
   }
   html += `<div class="srow"><span>🎁 A stranger's charm</span><button class="btn" data-trade="charm" data-dir="buy" ${G.res.coin < Math.round(40 / tradeFair()) ? 'disabled' : ''}>Buy ${Math.round(40 / tradeFair())}🪙</button></div>`;
+  if (G.trader.pages) {
+    const pc = Math.round(22 / tradeFair());
+    html += `<div class="srow"><span>📜 A bundle of old paper</span><button class="btn" data-trade="pages" data-dir="buy" ${G.res.coin < pc ? 'disabled' : ''}>Buy ${pc}🪙</button></div>`;
+  }
   if (G.trader.relic) {
     const relic = RELICS.find(r => r.id === G.trader.relic);
     html += `<div class="srow"><span>🏺 ${relic ? relic.name : 'Oilcloth relic'}</span><button class="btn" data-trade="relic" data-dir="buy" ${G.res.coin < G.trader.relicPrice ? 'disabled' : ''}>Buy ${G.trader.relicPrice}🪙</button></div>`;
@@ -1998,8 +2080,10 @@ function pushToasts() {
     const e = G.log[i];
     if (!e) continue;
     const el = document.createElement('div');
-    el.className = 'toast ' + (e.cls === 'death' ? 'death' : e.cls === 'ember' ? 'ember' : '');
-    el.innerHTML = `<span class="tdate">${vagueDate(e.d)}</span><br>${e.msg.length > 110 ? e.msg.slice(0, 108) + '…' : e.msg}`;
+    el.className = 'toast ' + (['death', 'ember', 'frag', 'omen'].includes(e.cls) ? e.cls : '');
+    // a found page gets more room on the toast — it is the point
+    const lim = e.cls === 'frag' ? 220 : 110;
+    el.innerHTML = `<span class="tdate">${vagueDate(e.d)}</span><br>${e.msg.length > lim ? e.msg.slice(0, lim - 2) + '…' : e.msg}`;
     wrap.appendChild(el);
     while (wrap.children.length > 3) wrap.firstChild.remove();
     setTimeout(() => { el.classList.add('gone'); setTimeout(() => el.remove(), 650); }, 3600);

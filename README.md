@@ -32,7 +32,10 @@ that shift with the seasons; frozen lakes you can walk on; monsters that grow bo
 year and drop loot; militia, palisades, and braziers (plantable light = forced expansion);
 relics from the ruins; a trader who crosses the map and leaves by another road; special
 visitors (witches, beggars who remember, the wounded); elections that open a stats Ledger;
-building upgrades, work-area control, and construction that needs idle hands. Nothing is
+building upgrades, work-area control, and construction that needs idle hands. Under it all, a
+hidden story in fifteen fragments across three threads (the Registry, the Glass Eyes, the Old
+Fire) — found in ruins, in fallen watchers, from the trader, and in old-world landmarks that
+wake when your light reaches them; night omens; and a past for every villager. Nothing is
 explained up front — every mechanic writes itself into the **Lore** when you first touch it,
 and chronicle entries click through to where they happened.
 
