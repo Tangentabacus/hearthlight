@@ -10,7 +10,7 @@ test('entry page loads each script once in simulation/UI order', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   assert.doesNotMatch(html, /^(?:<{7}|={7}|>{7})/m);
   const scripts = [...html.matchAll(/<script\s+src="([^"]+)"/g)].map(m => m[1].split('?')[0]);
-  assert.deepEqual(scripts, ['game.js', 'ui.js']);
+  assert.deepEqual(scripts, ['game.js', 'art.js', 'ui.js']);
 });
 
 function game() {
