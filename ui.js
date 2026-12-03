@@ -222,6 +222,24 @@ function showVictory() {
     [{ n: 'Keep playing', d: 'There is always another spring.', fn() {} }]);
 }
 
+/* the epitaph: what the village was, told plainly, once it is gone */
+function showDefeat() {
+  const L = G.lost;
+  if (!L) return;
+  const d = Math.floor(L.day), years = Math.floor(d / DAYS_PER_YEAR), seasons = Math.floor((d % DAYS_PER_YEAR) / DAYS_PER_SEASON);
+  const lasted = years ? `${years} year${years > 1 ? 's' : ''}${seasons ? ` and ${seasons} season${seasons > 1 ? 's' : ''}` : ''}` : `${seasons || 1} season${seasons > 1 ? 's' : ''}`;
+  const lost = G.deathCount || 0, pages = (G.frags || []).length;
+  const end = L.how === 'overrun'
+    ? 'The fire went out, and the things in the dark came and stood in its ring, and did not leave.'
+    : 'One by one they were taken, or went, until no one was left to feed the fire.';
+  showChoice(L.how === 'overrun' ? '🌑 THE DARK TAKES THE RING' : '🕯️ THE HEARTH GOES COLD',
+    `${end} The fire lit by six runaways burned for ${lasted}. At its brightest it warmed ${G.peakPop || pop()} souls, and the Hearth grew to level ${G.hearth.level}. It lost ${lost} of its own to the dark and the cold. Its people found ${pages} of ${FRAGMENTS.length} pages of the world before${G.relics.length ? `, and ${G.relics.length} relic${G.relics.length > 1 ? 's' : ''}` : ''}. Somewhere a file stays open.`,
+    [
+      { n: 'Begin again', d: 'A new fire, in a new wood.', fn() { resetViewState(); newGame(randomSeed()); zoomTarget = cam.z; $('chronpanel').classList.add('hidden'); saveTo('auto'); } },
+      { n: 'Look upon what remains', d: 'Stay a while. The chronicle is still yours to read; ⚙ starts a new village.', fn() {} },
+    ]);
+}
+
 /* ---------- HUD ---------- */
 const RES_ICON = { wood: '🪵', stone: '🪨', ember: '✨', coin: '🪙', food: '🌾' };
 function buildBuildMenu() {
@@ -283,7 +301,11 @@ function refreshUI() {
 
   // hearth: a yellow button and the fire itself — no meters, no prices
   const sb = $('stokebtn');
-  if (!G.fire.lit) {
+  if (G.lost) {
+    sb.textContent = 'The fire is gone';
+    sb.disabled = true;
+    sb.title = 'There is no one left to tend it.';
+  } else if (!G.fire.lit) {
     sb.textContent = '🔥 Rekindle the fire';
     sb.disabled = G.res.wood < 15;
     sb.title = sb.disabled ? 'There is not enough wood left to catch.' : 'Coax it back to life.';
@@ -1877,7 +1899,7 @@ function frame(t) {
   try {
     const dt = Math.min(0.1, (t - lastT) / 1000);
     lastT = t;
-    frozen = !!G && (modalOpen || G.speed === 0);
+    frozen = !!G && (modalOpen || G.speed === 0 || !!G.lost);
     document.body.classList.toggle('frozen', frozen);
     if (G && !frozen) { tick(dt / SEC_PER_DAY * G.speed); animClock += dt * 1000; }
     if (G) {
@@ -1967,6 +1989,7 @@ function afterLoad() {
   buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
   snapTorchAnim();
   // a choice left open when the page closed is offered again, not lost forever
+  if (G.lost) { showDefeat(); uiDirty = true; return; }
   if (G.hearth.level >= 4 && !G.form) chooseForm();
   if (G.giftPending) showGiftModal();
   uiDirty = true;

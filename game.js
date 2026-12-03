@@ -881,7 +881,7 @@ function helperParent(v) {
 }
 
 function kill(v, reason, loreId) {
-  if (pop() <= 2) return false;
+  if (!v || G.lost) return false;
   G.villagers = G.villagers.filter(x => x !== v);
   for (const o of G.villagers) if (o.spouse === v.id) o.spouse = null;
   log(`⚰️ ${v.name} ${v.family} ${reason}. The village mourns.`, 'death', [Math.floor(v.x), Math.floor(v.y)]);
@@ -891,19 +891,40 @@ function kill(v, reason, loreId) {
   if (G.leader && G.leader.id === v.id) { G.leader = null; G.electionDue = G.day + 4; }
   G.homesDirty = true;
   sfx('bell');
+  lastFewCheck();
   return true;
 }
 function leaveOne(reason) {
-  if (pop() <= 2) {
-    if (!G.warnedFloor) { log('The last few huddle close to the Hearth. The fire will not let them go.'); G.warnedFloor = true; }
-    return;
-  }
+  if (!pop() || G.lost) return;
   const v = choice(G.villagers);
   G.villagers = G.villagers.filter(x => x !== v);
   for (const o of G.villagers) if (o.spouse === v.id) o.spouse = null;
   log(`${v.name} ${v.family} ${reason}.`);
   if (G.leader && G.leader.id === v.id) { G.leader = null; G.electionDue = G.day + 4; }
   G.homesDirty = true;
+  lastFewCheck();
+}
+/* ---------- the end: a village can die ----------
+   Two ways: the last soul is gone (extinct), or the fire is out and the dark stands in the cold
+   ring of hearthstones long enough to make it its own (overrun). Fair warning comes first. */
+function lastFewCheck() {
+  if (G.lost) return;
+  if (!pop()) { loseGame('extinct'); return; }
+  if (pop() <= 3 && !G.warnedFloor) {
+    G.warnedFloor = true;
+    log(`Only ${pop() === 1 ? 'one is' : pop() + ' are'} left by the fire now. If ${pop() === 1 ? 'they go' : 'they all go'}, no one will remember this place.`, 'death', [HX, HY]);
+  }
+}
+function loseGame(how) {
+  if (G.lost) return;
+  G.lost = { how, day: G.day };
+  G.fire.lit = false; G.fire.fuel = 0;
+  log(how === 'overrun'
+    ? '🌑 The watchers stand in the cold ring of hearthstones, and the ring is theirs now. Whoever is left scatters into the dark, one by one, and is not counted again. The fire is not rekindled.'
+    : '🕯️ No one is left to feed the fire. It burns down to a red eye, and then to ash, and the forest comes back for the clearing a root at a time.', 'death', [HX, HY]);
+  sfx('bell');
+  uiDirty = true;
+  if (typeof showDefeat === 'function') showDefeat();     // the simulation can also run headless
 }
 
 /* homes: one family to one cabin; doubling up only when there is no other roof */
@@ -1660,6 +1681,7 @@ function fireBurnRate() {
 }
 function updateFire(dtDays) {
   const F = G.fire;
+  if (G.won && F.lit) F.fuel = Math.max(F.fuel, 12);        // the Eternal Flame keeps its word
   if (F.lit) {
     F.fuel -= fireBurnRate() * dtDays;
     if (F.fuel < 28 && G.res.wood > 0) {
@@ -1689,7 +1711,7 @@ function updateFire(dtDays) {
   }
 }
 function rekindle() {
-  if (G.fire.lit || G.res.wood < 15) return;
+  if (G.lost || G.fire.lit || G.res.wood < 15) return;
   G.res.wood -= 15;
   G.fire.fuel = 40; G.fire.lit = true;
   log('🔥 The fire is rekindled. The light returns, and everyone breathes again.', '', [HX, HY]);
@@ -1697,6 +1719,7 @@ function rekindle() {
   uiDirty = true;
 }
 function stoke() {
+  if (G.lost) return;
   if (!G.fire.lit) { rekindle(); return; }
   const cost = STOKE_WOOD;
   if (G.res.wood < cost || G.fire.fuel > FUEL_MAX - 3) return;
@@ -2014,6 +2037,15 @@ function updateMonsters(dtDays) {
   for (const v of G.villagers) if (v.engaged && !G.monsters.some(m => !m.dead && Math.hypot(v.x - m.x, v.y - m.y) < 14)) v.engaged = false;
   for (const m of G.monsters) if (m.dead) dropLoot(m);
   G.monsters = G.monsters.filter(m => !m.dead);
+  // the cold ring: with the fire out, anything that stands among the hearthstones long enough claims them
+  if (!G.fire.lit && !G.won) {
+    const held = G.monsters.some(m => Math.hypot(m.x - HX - 0.5, m.y - HY - 0.5) < 1.8);
+    if (held) {
+      if (!G.ringHeld) log('⚠️ Something stands in the cold ring of hearthstones. Rekindle the fire, or drive it out, before the dark makes the ring its own.', 'death', [HX, HY]);
+      G.ringHeld = (G.ringHeld || 0) + dtDays;
+      if (G.ringHeld > 0.5) loseGame('overrun');
+    } else G.ringHeld = Math.max(0, (G.ringHeld || 0) - dtDays * 0.5);
+  } else G.ringHeld = 0;
   for (const f of FX) f.t += dtDays * 8;
   FX = FX.filter(f => f.t < 1.4);
 
@@ -2593,7 +2625,7 @@ function onNewYear() {
   arrivals += G.omenArrivals || 0; G.omenArrivals = 0;
   const free = housingCap() - pop();
   arrivals = Math.min(arrivals, Math.max(0, free));
-  if (pop() < 3) arrivals = Math.max(arrivals, 2);
+  if (pop() > 0 && pop() < 3 && G.fire.lit) arrivals = Math.max(arrivals, 1);   // a light in the dark still draws someone in
   if (arrivals > 0) discover('pasts');
   for (let i = 0; i < arrivals; i++) {
     const v = spawnVillager();
@@ -2826,6 +2858,7 @@ function placeInfo(type, x, y) {
   return { ok: true, why: '' };
 }
 function tryPlace(type, x, y) {
+  if (G.lost) return;
   const info = placeInfo(type, x, y);
   if (!info.ok) { setStatus(`Cannot build: ${info.why}.`); return; }
   for (const [k, v] of Object.entries(costOf(type))) { G.res[k] -= v; G.flow[k + 'Out'] = (G.flow[k + 'Out'] || 0) + v; }
@@ -2874,6 +2907,7 @@ function demolish(b) {
 
 /* ---------- main tick ---------- */
 function tick(dtDays) {
+  if (G.lost) return;
   G.day += dtDays;
   produce(dtDays);
   updateFire(dtDays);
@@ -2932,6 +2966,8 @@ function tick(dtDays) {
   }
   updateHappiness();
   for (const v of G.villagers) updateVillager(v, dtDays);
+  G.peakPop = Math.max(G.peakPop || 0, pop());
+  if (!G.lost && !pop()) loseGame('extinct');
 }
 
 /* ---------- new game / saves ---------- */
