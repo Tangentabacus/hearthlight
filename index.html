@@ -26,6 +26,8 @@
   #storeshud div{white-space:nowrap;}
   #storeshud .cap{color:var(--dim); font-size:10.5px;}
   #villagehud{top:10px; right:10px; font-size:13px; text-align:right; display:flex; flex-direction:column; gap:1px; pointer-events:none;}
+  #villagehud .raidrow{color:var(--bad); pointer-events:auto; cursor:pointer; animation:raidpulse 1.6s ease-in-out infinite;}
+  @keyframes raidpulse{50%{opacity:0.55;}}
   .sbtn{background:transparent; color:var(--dim); border:1px solid transparent; border-radius:7px;
     padding:3px 8px; cursor:pointer; font-size:13px; transition:color .15s, background .15s;}
   .sbtn:hover{color:var(--text);}
@@ -135,6 +137,22 @@
   .lore{background:rgba(24,30,42,.6); border:1px solid var(--line); border-radius:8px; padding:8px 11px; margin-bottom:8px;}
   .lore .lt{color:var(--ember); font-size:13px; font-weight:600;}
   .lore .lx{color:var(--dim); font-size:12px;}
+  /* the hidden story */
+  .lore.frags{border-color:rgba(200,180,130,.35); background:rgba(36,32,26,.55);}
+  .fthread{margin-top:8px;}
+  .fth{color:#e8d6a8; font-size:12.5px; font-weight:600; margin-bottom:3px;}
+  .fth.dim{color:var(--dim); font-weight:400;}
+  .fcount{color:var(--dim); font-weight:400; font-size:11px;}
+  .fdone{color:#ffd87a; font-weight:400; font-size:11px;}
+  .frag{font-family:Georgia, 'Times New Roman', serif; font-size:12px; color:#cbbf9f; line-height:1.4;
+    padding:4px 0 5px 10px; border-left:2px solid rgba(200,170,110,.4); margin:3px 0;}
+  .frag b{color:#e8d6a8; font-weight:600;}
+  .frag.missing{color:#5d5a52; border-left-color:rgba(90,85,75,.4);}
+  #loglist .frag{border:none; padding:0; margin:0; font-size:inherit; color:#d8c89c;}
+  #loglist .omen{color:#b9a3e0; font-style:italic;}
+  .toast.frag{border-left-color:#d8c89c; font-family:Georgia, 'Times New Roman', serif;}
+  .toast.omen{border-left-color:#9a80d0; font-style:italic;}
+  .past{color:#a89c80; font-style:italic; font-size:11.5px; margin:2px 0 4px;}
   .lrow{display:flex; justify-content:space-between; font-size:12.5px; margin:3px 0;}
   .lrow span:last-child{color:var(--text); text-align:right;}
   .lrow .pos{color:var(--good);} .lrow .neg{color:var(--bad);}
@@ -195,7 +213,7 @@
 <div class="hud" id="villagehud"></div>
 
 <div id="statusbar"></div>
-<div id="gameversion" aria-label="Game version">Hearthlight · v2026.09.08.2</div>
+<div id="gameversion" aria-label="Game version">Hearthlight · v2026.12.03.1</div>
 <div id="toasts"></div>
 
 <div class="hud" id="hearthhud">
@@ -299,7 +317,7 @@
   </div>
 </div>
 
-<script src="game.js?v=11"></script>
-<script src="ui.js?v=11"></script>
+<script src="game.js?v=14"></script>
+<script src="ui.js?v=14"></script>
 </body>
 </html>

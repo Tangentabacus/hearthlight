@@ -28,6 +28,21 @@ let zoomTarget = 2.6, zoomAnchor = null;
 let mouse = { x: 0, y: 0, down: false, dragged: false, sx: 0, sy: 0 };
 let dpr = 1;
 let lightAnim = BASE_LIGHT;
+/* each brazier's light breathes in and out like the Hearth's: id → drawn radius */
+const torchAnim = new Map();
+const torchTarget = t => (t.fuel || 0) > 0 && !t.ruined ? TORCH_R : 0;
+function updateTorchAnim(dt) {
+  const alive = new Set();
+  for (const t of TORCHES) {
+    alive.add(t.id);
+    torchAnim.set(t.id, lerp(torchAnim.get(t.id) || 0, torchTarget(t), Math.min(1, dt * 1.6)));
+  }
+  for (const id of torchAnim.keys()) if (!alive.has(id)) torchAnim.delete(id);
+}
+function snapTorchAnim() {
+  torchAnim.clear();
+  for (const t of TORCHES) torchAnim.set(t.id, torchTarget(t));
+}
 let pulse = null;
 let chronTab = 'chron';
 let settings = { sound: true };
@@ -154,6 +169,7 @@ function setStatus(s) { $('statusbar').textContent = s || ''; statusTimer = 4; }
 
 function showGiftModal() {
   discover('first-gift');
+  G.giftPending = true;          // survives a reload: an owed gift is never lost
   const pool = PERKS.filter(p => !G.perks.includes(p.id));
   const picks = [];
   while (picks.length < 3 && pool.length)
@@ -168,6 +184,7 @@ function showGiftModal() {
     el.onclick = () => {
       if (p.instant) { addRes('food', 30); addRes('wood', 30); }
       else G.perks.push(p.id);
+      G.giftPending = false;
       log(`Gift chosen: ${p.name}.`);
       hideModal('giftmodal');
       sfx('chime');
@@ -177,7 +194,11 @@ function showGiftModal() {
   }
   showModal('giftmodal');
 }
+/* only one choice can be on the table at a time — the rest wait their turn
+   (an election and a visitor on the same morning must not erase each other) */
+let choiceQueue = [];
 function showChoice(title, text, options) {
+  if (!$('choicemodal').classList.contains('hidden')) { choiceQueue.push([title, text, options]); return; }
   $('choicetitle').textContent = title;
   $('choicetext').textContent = text;
   const wrap = $('choicecards');
@@ -186,7 +207,10 @@ function showChoice(title, text, options) {
     const el = document.createElement('div');
     el.className = 'card';
     el.innerHTML = `<div class="cn">${o.n}</div><div class="cd">${o.d || ''}</div>`;
-    el.onclick = () => { hideModal('choicemodal'); o.fn(); uiDirty = true; };
+    el.onclick = () => {
+      hideModal('choicemodal'); o.fn(); uiDirty = true;
+      if (choiceQueue.length && $('choicemodal').classList.contains('hidden')) showChoice(...choiceQueue.shift());
+    };
     wrap.appendChild(el);
   }
   showModal('choicemodal');
@@ -194,7 +218,7 @@ function showChoice(title, text, options) {
 function showVictory() {
   const deaths = G.log.filter(e => e.cls === 'death').length;
   showChoice('🌅 THE ETERNAL FLAME',
-    `Year ${yearNum()}. ${pop()} souls. ${G.relics.length} relics bought from the trader, ${G.lore.length} truths learned, ${deaths} dark nights survived. The fire your six travellers lit will never go out. The chronicle is complete — and the village goes on.`,
+    `Year ${yearNum()}. ${pop()} souls. ${G.relics.length} relics recovered, ${(G.frags || []).length} of ${FRAGMENTS.length} pages of the world before, ${G.lore.length} truths learned, ${deaths} losses endured.${(G.frags || []).includes('f5') ? ' The keepers would have known this fire. In a way, they lit it.' : ''} The fire your six travellers lit will never go out. The chronicle is complete — and the village goes on.`,
     [{ n: 'Keep playing', d: 'There is always another spring.', fn() {} }]);
 }
 
@@ -248,6 +272,13 @@ function refreshUI() {
   if (totalSlots > 0) vrows += `<div>🛠️ ${working}<span class="cap">/${totalSlots}</span></div>`;
   if (kids) vrows += `<div>👶 ${kids}</div>`;
   if (militia) vrows += `<div>🛡️ ${militia}</div>`;
+  if (G.raid && G.raid.spawned) {
+    const left = G.monsters.filter(m => m.raid === G.raid.id).length;
+    vrows += `<div class="raidrow" data-raid="1" title="Show me">⚔️ raid · ${left} left</div>`;
+  } else if (G.raid && G.raid.warned) {
+    const when = G.day < Math.floor(G.raid.at) ? 'tomorrow' : 'tonight';
+    vrows += `<div class="raidrow" data-raid="1" title="Show me">⚠️ ${raidDir()} · ${when}${G.raid.warned > 1 ? ` · ${G.raid.size}` : ''}</div>`;
+  }
   $('villagehud').innerHTML = vrows;
 
   // hearth: a yellow button and the fire itself — no meters, no prices
@@ -318,6 +349,24 @@ function refreshChron() {
     }
   } else if (chronTab === 'lore') {
     let html = '';
+    // the hidden story: what you have, and the shape of what you have not
+    const got = G.frags || [];
+    if (got.length) {
+      html += `<div class="lore frags"><div class="lt">📜 Fragments of the world before · ${got.length}/${FRAGMENTS.length}</div>`;
+      for (const [th, T] of Object.entries(THREADS)) {
+        const pages = FRAGMENTS.filter(f => f.th === th);
+        const have = pages.filter(f => got.includes(f.id)).length;
+        if (!have) { html += `<div class="fthread"><div class="fth dim">${T.icon} ${T.name} — <i>no pages yet</i></div></div>`; continue; }
+        html += `<div class="fthread"><div class="fth">${T.icon} ${T.name} <span class="fcount">${have}/${pages.length}</span>${have === pages.length ? ` <span class="fdone">✦ ${T.boon}</span>` : ''}</div>`;
+        pages.forEach((f, i) => {
+          html += got.includes(f.id)
+            ? `<div class="frag"><b>${ROMAN[i]}. ${f.t}</b><br>${f.x}</div>`
+            : `<div class="frag missing">${ROMAN[i]}. <i>— a page still out in the dark —</i></div>`;
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+    }
     if (G.relics.length) {
       html += `<div class="lore"><div class="lt">🏺 Relics held</div><div class="lx">${G.relics.map(r => { const x = RELICS.find(q => q.id === r); return `<b>${x.name}</b> — ${x.desc}`; }).join('<br>')}</div></div>`;
     }
@@ -415,7 +464,7 @@ function refreshBubble() {
           `<button class="btn crewbtn" id="crewplus">+</button></span></div>`;
         inner += crew.slice(0, 5).map(v => `<div class="sdesc">· ${v.name} ${v.family}${(v.apt[b.type] || 1) > 1.12 ? ' — a deft hand' : ''}${nursing(v) ? ' — cradle-bound' : ''}</div>`).join('');
         if (!crew.length && !b.halt && workplaceViable(b)) inner += `<div class="sdesc" style="color:var(--bad)">No one works here yet.</div>`;
-        if (!workplaceViable(b) && b.type !== 'farm') inner += `<div class="sdesc" style="color:var(--bad)">Nothing left to gather in reach.</div>`;
+        if (!workplaceViable(b) && b.type !== 'farm' && b.type !== 'lamplighter') inner += `<div class="sdesc" style="color:var(--bad)">Nothing left to gather in reach.</div>`;
       }
       if (b.type === 'farm') {
         const ph = { fallow: season() === 3 ? 'frozen' : 'fallow', till: 'breaking ground', sow: 'sowing', grow: b.growth >= 1 ? 'ripe' : b.growth > 0.5 ? 'swelling' : 'green shoots', harvest: 'harvest!' }[b.phase || 'fallow'];
@@ -429,8 +478,23 @@ function refreshBubble() {
       }
       if (b.type === 'torch') {
         const f2 = b.fuel || 0;
-        const lbl = f2 > 20 ? 'burning strong' : f2 > 8 ? 'burning steady' : f2 > 0 ? 'wants wood, badly' : 'cold and dark — its circle belongs to the night';
+        const lbl = b.eternal ? 'remembered — it needs no wood' : f2 > 20 ? 'burning strong' : f2 > 8 ? 'burning steady' : f2 > 0 ? 'wants wood, badly' : 'cold and dark — its circle belongs to the night';
         inner += `<div class="srow"><span>The flame</span><b>${lbl}</b></div>`;
+        const net = brazierNetwork();
+        const coming = G.villagers.find(v => v.lampFor === b.id);
+        if (b.eternal) inner += `<div class="sdesc">A keeper's hearth, relit by your light. It will burn until the world ends — but it can still be broken.</div>`;
+        else if (coming) inner +=`<div class="sdesc">🪔 ${coming.name} is on the way with wood.</div>`;
+        else if (net.reach.has(b.id)) inner += `<div class="sdesc">On the chain of light${G.builds.some(p => p.type === 'lamplighter' && p.built && !p.ruined) ? ' — lamplighters will keep it fed.' : '. A Lamplighter\'s Post would keep it fed.'}</div>`;
+        else inner += `<div class="sdesc" style="color:var(--bad)">Cut off — the chain of light is broken before it. No one can walk here; only you can feed it.</div>`;
+      }
+      if (b.type === 'lamplighter') {
+        const net = brazierNetwork();
+        const torches = G.builds.filter(t => t.type === 'torch' && t.built && !t.ruined);
+        const hungry = torches.filter(t => net.reach.has(t.id) && (t.fuel || 0) < LAMP_LOW).length;
+        const cut = torches.filter(t => !net.reach.has(t.id)).length;
+        inner += `<div class="srow"><span>On the chain</span><b>${net.reach.size} brazier${net.reach.size === 1 ? '' : 's'}${hungry ? ` · ${hungry} hungry` : ''}</b></div>`;
+        if (cut) inner += `<div class="sdesc" style="color:var(--bad)">${cut} cut off beyond a cold link — feed the gap yourself.</div>`;
+        if (!torches.length) inner += `<div class="sdesc">No braziers yet. Nothing to tend.</div>`;
       }
       if (b.type === 'garrison') {
         inner += `<div class="srow"><span>Trained as</span><b>${b.troop === 'scout' ? 'scouts — sparks in the dark' : 'archers — death at a distance'}</b></div>`;
@@ -439,7 +503,7 @@ function refreshBubble() {
         inner += `<div class="srow"><span>Battered</span><b>${Math.ceil(b.hp)}/${B_HP} — hands will mend it</b></div>`;
       }
       const btns = [];
-      if (b.type === 'torch') btns.push(`<button class="btn" id="feedtorchbtn" ${G.res.wood < 5 || (b.fuel || 0) > 26 ? 'disabled' : ''}>Feed it (🪵5)</button>`);
+      if (b.type === 'torch' && !b.eternal) btns.push(`<button class="btn" id="feedtorchbtn" ${G.res.wood < 5 || (b.fuel || 0) > 26 ? 'disabled' : ''}>Feed it (🪵5)</button>`);
       if (b.type === 'garrison') btns.push(`<button class="btn" id="troopbtn">${b.troop === 'scout' ? '→ Bows' : '→ Scouts'}</button>`);
       if (maxSlots) btns.push(`<button class="btn" id="haltbtn">${b.halt ? 'Resume' : 'Halt'}</button>`);
       if (b.lvl === 1 && !['torch', 'palisade'].includes(b.type)) {
@@ -447,7 +511,7 @@ function refreshBubble() {
         btns.push(`<button class="btn" id="upbtn" ${canAfford(uc) ? '' : 'disabled'}>★ ${Object.entries(uc).map(([k, v]) => `${RES_ICON[k]}${v}`).join(' ')}</button>`);
       }
       if (GATHER_KINDS[b.type] || b.type === 'hunter') btns.push(`<button class="btn" id="focusbtn">${uiMode === 'focus' ? 'Tap the map…' : 'Move work'}</button>`);
-      btns.push(`<button class="btn" id="demobtn">Dismantle</button>`);
+      if (!b.eternal) btns.push(`<button class="btn" id="demobtn">Dismantle</button>`);
       inner += `<div class="srow">${btns.join('')}</div>`;
       wire = () => {
         const ftb = $('feedtorchbtn'); if (ftb) ftb.onclick = () => feedBrazier(b);
@@ -480,6 +544,7 @@ function refreshBubble() {
     const knacks = JOB_TYPES.filter(j => (v.apt[j] || 1) >= 1.15);
     inner = `<h3>${v.age < ADULT_AGE ? '👶' : '🧍'} ${v.name} ${v.family}</h3>` +
       `<div class="sdesc">${stage} · ${job} · ${v.state}${v.pregnant > 0 ? ' · with child' : ''}${sp2 ? ` · bound to ${sp2.name}` : ''}</div>` +
+      (v.past ? `<div class="past">${v.past}</div>` : '') +
       `<div class="thought">“${thoughtFor(v)}”</div>` +
       (vrole && vrole !== 'scout' ? `<div class="sdesc">Stands at ${'♥'.repeat(Math.max(1, Math.ceil(v.hp != null ? v.hp : 3)))}${'♡'.repeat(Math.max(0, 3 - Math.ceil(v.hp != null ? v.hp : 3)))} — mends with a bed and a meal.</div>` : '') +
       (knacks.length ? `<div class="sdesc">A knack for: ${knacks.map(j => BUILDS[j].name).join(', ')}</div>` : '') +
@@ -703,6 +768,14 @@ function hoverStatus() {
     stone: 'A stone outcrop', water: isWinter() ? 'Ice — solid enough to walk' : (t.fish && t.amt > 3 ? 'Something moves beneath the water' : 'Deep water'),
     ruin: 'Old ruins. Something faintly warm beneath.',
     ancient: 'An ancient tree. It glows from within.',
+    road: 'Cracked black stone, too straight for nature. The old road.',
+    pylon: 'The iron tree. It carried the other kind of light, once.',
+    derrick: t.amt > 0 ? 'The black derrick. The ground beneath is warm.' : 'The black derrick, drained cold.',
+    hulk: 'A husk of rusted metal with seats for six.',
+    mast: G.flags.mastAwake ? 'The Listening Mast. Someone sits at its foot, listening.' : 'A steel needle, humming. Something is talking along its wires.',
+    coldhearth: 'A ring of blackened stones. A fire was kept here, once. Bring it light.',
+    vault: t.amt > 0 ? 'A sealed steel door with a registry crest. Warm. Delvers could open it.' : 'The vault, standing open. Every file inside it open too.',
+    statue: 'A figure pointing at nothing. Its face has been carefully removed.',
   };
   let s = names[t.t] ?? '';
   const b = buildAt(x, y);
@@ -850,7 +923,8 @@ const BIOME_STYLE = {
   meadow:     { grass: ['#2d3b1e', '#33401d', '#3b3c1c', '#4f5760'], water: '#17354c' },
 };
 const bstyle = () => BIOME_STYLE[G.biome] || BIOME_STYLE.heartwood;
-const TILE_BG = { tree: '#222f1c', berry: '#27331f', stone: '#33363c', ruin: '#2b2a33', ancient: '#1c332c', road: '#3c3c42', pylon: '#2b3326', derrick: '#332f2a', hulk: '#2f3328' };
+const TILE_BG = { tree: '#222f1c', berry: '#27331f', stone: '#33363c', ruin: '#2b2a33', ancient: '#1c332c', road: '#3c3c42', pylon: '#2b3326', derrick: '#332f2a', hulk: '#2f3328',
+  mast: '#2a2f30', coldhearth: '#2c2a26', vault: '#2e3034', statue: '#2c3029' };
 const tHash = (x, y) => ((x * 73856093) ^ (y * 19349663)) >>> 0;
 
 function hexLerp(a, b, t) {
@@ -874,11 +948,15 @@ function snowAmount() {
 }
 function nightAlpha() {
   const f = G.day % 1;
+  // 1 at midnight, 0 at noon (it used to be the other way round: lit windows at midday, crickets at noon)
   return clamp((Math.cos(f * Math.PI * 2) + 1) / 2 * 1.4 - 0.2, 0, 1);
 }
 
-/* Shared light falloff: the whole usable circle is illuminated, with a soft rim.
-   Removing shadow and adding warmth are separate passes for every flame. */
+/* Shared light falloff. Every flame — the Hearth or a brazier — clears the same soft hole in one
+   dark veil and pools the same warmth over it; lookouts' sight clears part of the veil with no
+   warmth, and a brazier being placed shows a faint promise of its circle. Sources are in screen
+   space: { x, y, r, power, vision?, ghost? }. By night the circle dims a little toward its rim,
+   but its working middle always stays clear. Self-contained, so tests can drive it directly. */
 function drawLightSources(cw, ch, sources, night) {
   if (darknessCanvas.width !== canvas.width || darknessCanvas.height !== canvas.height) {
     darknessCanvas.width = canvas.width; darknessCanvas.height = canvas.height;
@@ -887,14 +965,18 @@ function drawLightSources(cw, ch, sources, night) {
   darknessCtx.clearRect(0, 0, darknessCanvas.width, darknessCanvas.height);
   darknessCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   darknessCtx.globalCompositeOperation = 'source-over';
-  darknessCtx.fillStyle = 'rgba(7,9,13,0.96)';
+  // the night is bluer than the day's dark, and the fire's warmth reads against it
+  darknessCtx.fillStyle = `rgba(${Math.round(7 - 3 * night)},${Math.round(9 - 2 * night)},${Math.round(13 + 6 * night)},0.96)`;
   darknessCtx.fillRect(0, 0, cw, ch);
   darknessCtx.globalCompositeOperation = 'destination-out';
+  // erasing alpha a from the 0.96 veil leaves 0.96·(1−a): solve for the shade we want left
+  const cut = left => Math.max(0, 1 - left / 0.96);
   for (const s of sources) {
+    const k = s.ghost ? 0.45 : s.vision ? 0.42 : 1;     // a preview is only a promise of light; sight is not light
     const light = darknessCtx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
-    light.addColorStop(0, `rgba(0,0,0,${1 - (0.03 + night * 0.09) / 0.96})`);
-    light.addColorStop(0.65, `rgba(0,0,0,${1 - (0.06 + night * 0.12) / 0.96})`);
-    light.addColorStop(0.85, `rgba(0,0,0,${1 - (0.16 + night * 0.14) / 0.96})`);
+    light.addColorStop(0, `rgba(0,0,0,${cut(0.04 + night * 0.1) * k})`);
+    light.addColorStop(0.55, `rgba(0,0,0,${cut(0.07 + night * 0.11) * k})`);
+    light.addColorStop(0.82, `rgba(0,0,0,${cut(0.2 + night * 0.25) * k})`);
     light.addColorStop(1, 'rgba(0,0,0,0)');
     darknessCtx.fillStyle = light;
     darknessCtx.fillRect(s.x - s.r, s.y - s.r, s.r * 2, s.r * 2);
@@ -902,9 +984,9 @@ function drawLightSources(cw, ch, sources, night) {
   darknessCtx.globalCompositeOperation = 'source-over';
   ctx.drawImage(darknessCanvas, 0, 0, cw, ch);
   for (const s of sources) {
-    if (s.power <= 0) continue;
+    if (s.ghost || s.vision || s.power <= 0) continue;
     const warmth = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
-    warmth.addColorStop(0, `rgba(255,174,76,${0.12 + s.power * 0.1})`);
+    warmth.addColorStop(0, `rgba(255,174,76,${0.12 + s.power * 0.1 + night * s.power * 0.04})`);
     warmth.addColorStop(0.65, `rgba(255,174,76,${0.04 + s.power * 0.04})`);
     warmth.addColorStop(1, 'rgba(255,174,76,0)');
     ctx.fillStyle = warmth;
@@ -927,6 +1009,10 @@ function drawBuildingArt(b, now) {
       ctx.fillStyle = '#3a2c1c'; ctx.fillRect(px + 7, py + 10, 2.6, 5);
       ctx.fillStyle = night ? 'rgba(255,205,110,0.95)' : '#2c2418';
       ctx.fillRect(px + (h % 2 ? 3.5 : 10.5), py + 8.5, 2.2, 2.2);
+      if (night) {                     // a lit window throws a little warm square onto the grass
+        ctx.fillStyle = 'rgba(255,190,100,0.16)';
+        ctx.beginPath(); ctx.ellipse(px + (h % 2 ? 4.6 : 11.6), py + 16.5, 3.2, 1.4, 0, 0, 7); ctx.fill();
+      }
       break;
     }
     case 'woodcutter': {
@@ -1080,6 +1166,19 @@ function drawBuildingArt(b, now) {
       for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(px + 4.5 + i * 3.4, py + 6.5); ctx.lineTo(px + 5.5 + i * 3.4, py + 11); ctx.stroke(); }
       break;
     }
+    case 'lamplighter': {
+      // a woodpile and a tall hooked post with a lantern that never goes out
+      ctx.fillStyle = '#5d4630';
+      for (let i = 0; i < 3; i++) ctx.fillRect(px + 1.5, py + 12.5 - i * 2.2, 7 - i * 1.6, 1.8);
+      ctx.strokeStyle = '#54401f'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(px + 11.5, py + 15); ctx.lineTo(px + 11.5, py + 2); ctx.lineTo(px + 14, py + 2); ctx.stroke();
+      const lg = 0.75 + Math.sin(now / 260 + h) * 0.2;
+      ctx.fillStyle = `rgba(255,200,100,${0.3 * lg})`;
+      ctx.beginPath(); ctx.arc(px + 14, py + 5, 3.4, 0, 7); ctx.fill();
+      ctx.fillStyle = '#3a3128'; ctx.fillRect(px + 12.8, py + 3, 2.4, 3.6);
+      ctx.fillStyle = `rgba(255,220,140,${lg})`; ctx.fillRect(px + 13.3, py + 3.8, 1.4, 2);
+      break;
+    }
     case 'garrison': {
       // squared timber and stone, arrow slits, a quiver by the door
       ctx.fillStyle = ['#8a5050', '#824a4e', '#915454'][h % 3];
@@ -1114,23 +1213,27 @@ function drawVillager(v, now) {
   const r = child ? 1.4 : 2.0;
   const jobT = v.job != null && byId(v.job) ? byId(v.job).type : null;
   const working = v.state === 'work' && jobT;
-  const skin = '#e8cfa8';
-  const hairC = elder ? '#cfcabd' : ['#4a3520', '#6b4a26', '#2e2418', '#8a6a3a'][v.id % 4];
+  // shadow thrown by the light that matters; and at the edge of it, a person becomes a silhouette —
+  // never less readable than a shape, never more detailed than the light allows
+  const L = lightAt(v.x, v.y);
+  const vd = Math.max(0.42, L.det);
+  const skin = lit('#e8cfa8', vd);
+  const hairC = lit(elder ? '#cfcabd' : ['#4a3520', '#6b4a26', '#2e2418', '#8a6a3a'][v.id % 4], vd);
 
   let pose = 'stand';
   if (v.state === 'sleep' && v.home == null) pose = 'lie';
   else if (v.state === 'idle' || v.state === 'resting') pose = ['sit', 'lie', 'stand'][(v.id + Math.floor(G.day * 2)) % 3];
 
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.beginPath(); ctx.ellipse(px, py + r + 0.6, r + 0.4, r * 0.5, 0, 0, 7); ctx.fill();
+  castShadow(px, py + r + 0.4, r + 0.3, r * 0.45, L, 0.34);
 
   const bodyC = isMilitia(v) ? '#c98a8a'
     : v.injured > G.day ? '#9a8d80'
-    : jobT ? { woodcutter: '#caa468', forager: '#9db877', fisher: '#8aaec4', hunter: '#b0a06e', farm: '#d8c47a', quarry: '#aab2bc', delver: '#b394c4', kiln: '#d09a72', watch: '#c98a8a' }[jobT] || '#e3d2a8'
+    : jobT ? { woodcutter: '#caa468', forager: '#9db877', fisher: '#8aaec4', hunter: '#b0a06e', farm: '#d8c47a', quarry: '#aab2bc', delver: '#b394c4', kiln: '#d09a72', watch: '#c98a8a', lamplighter: '#e0b864', lookout: '#a89c80' }[jobT] || '#e3d2a8'
     : child ? '#e8d9a8' : '#b9b39f';
+  const bodyInk = lit(bodyC, vd);
 
   if (pose === 'lie') {
-    ctx.fillStyle = bodyC;
+    ctx.fillStyle = bodyInk;
     ctx.beginPath(); ctx.ellipse(px, py + 0.6, r * 1.5, r * 0.65, 0, 0, 7); ctx.fill();
     ctx.fillStyle = skin;
     ctx.beginPath(); ctx.arc(px - r * 1.7, py + 0.3, r * 0.5, 0, 7); ctx.fill();
@@ -1146,7 +1249,7 @@ function drawVillager(v, now) {
   const sitDrop = pose === 'sit' ? 1 : 0;
   const bx = px + stride * 0.3, by = py + bob * 0.25 + sitDrop;
 
-  ctx.fillStyle = bodyC;
+  ctx.fillStyle = bodyInk;
   ctx.beginPath(); ctx.ellipse(bx, by, r * (pose === 'sit' ? 1.05 : 0.85), r * (pose === 'sit' ? 0.8 : 1), 0, 0, 7); ctx.fill();
   if (v.pregnant > 0) { ctx.beginPath(); ctx.arc(bx + r * 0.5, by + 0.2, r * 0.5, 0, 7); ctx.fill(); }
   const hy = by - r * (pose === 'sit' ? 0.9 : 1) - r * 0.3;
@@ -1237,6 +1340,20 @@ function drawVillager(v, now) {
       ctx.beginPath(); ctx.arc(bx + 2.9, by - 4, 1 * fl2, 0, 7); ctx.fill();
     }
   }
+  if (jobT === 'lamplighter' && !child && v.state !== 'sleep') {
+    // a hooded lantern on a pole — and, on the way out, an armful of wood
+    ctx.strokeStyle = '#54401f'; ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.moveTo(bx + 1.4, by + 1.5); ctx.lineTo(bx + 2.6, by - 4); ctx.stroke();
+    const lf = 1 + Math.sin(now / 120 + v.id) * 0.2;
+    ctx.fillStyle = 'rgba(255,200,100,0.35)';
+    ctx.beginPath(); ctx.arc(bx + 2.8, by - 3.4, 2 * lf, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,225,150,0.95)';
+    ctx.fillRect(bx + 2.2, by - 4, 1.2, 1.4);
+    if (v.lampWood) {
+      ctx.fillStyle = '#6b4f33';
+      ctx.fillRect(bx - r * 1.6, by - 1.2, 2.6, 0.9); ctx.fillRect(bx - r * 1.5, by - 0.2, 2.6, 0.9);
+    }
+  }
   if (v.carry && v.carry.got) {
     // the day's kill over the shoulder
     ctx.fillStyle = '#7a5a40';
@@ -1289,13 +1406,7 @@ function drawPet(p, now) {
 
 function drawHearthStructure(px, py, now) {
   const lvl = G.hearth.level;
-  if (lvl >= 2) {
-    ctx.fillStyle = '#4a4a52';
-    for (let i = 0; i < Math.min(10, 4 + lvl); i++) {
-      const a = i / Math.min(10, 4 + lvl) * Math.PI * 2;
-      ctx.fillRect(px + Math.cos(a) * 9 - 1.5, py + Math.sin(a) * 9 - 1.5, 3, 3);
-    }
-  }
+  // (the hearthstones themselves are drawn with the fire, and grow with it)
   if (G.form) {
     const id = G.form.id, t2 = G.form.tier > 1;
     if (id === 'hall') {
@@ -1316,6 +1427,373 @@ function drawHearthStructure(px, py, now) {
     }
   }
 }
+
+/* ============================================================
+   ART — "firelight and ink"
+   The light paints detail; the dark keeps only shapes. Close to a
+   flame, things get colour, a warm rim on the side that faces it and
+   a shadow thrown away from it. Toward the edge they thin to ink
+   silhouettes; past it there is only mist, and now and then, eyes.
+   The ground is a soft wash baked once into a cache — never a grid.
+   ============================================================ */
+const hexRgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const mixRgb = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const css = (c, a) => a == null ? `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})` : `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const INK = [14, 18, 21];                       // the colour of everything the light has not reached
+const _inkMemo = new Map();
+/* a colour as the firelight sees it: k=1 its true colour, k=0 the ink of the dark (memoised, 9 steps) */
+function lit(hex, k) {
+  const q = Math.round(clamp(k, 0, 1) * 8);
+  const key = hex + q;
+  let s = _inkMemo.get(key);
+  if (!s) { s = css(mixRgb(INK, hexRgb(hex), 0.16 + q / 8 * 0.84)); _inkMemo.set(key, s); }
+  return s;
+}
+/* the flames that paint this frame, and how strongly a point is painted by them */
+let artLights = [], artNight = 0, artSun = [0, 0.4];
+const _la = { k: 0, ax: 0, ay: -1, det: 0, sx: 0, sy: 0, rim: 0 };
+function prepArtLights(R) {
+  const fireP = G.fire.lit ? 0.55 + 0.45 * G.fire.fuel / FUEL_MAX : 0.22;
+  artLights = [{ x: HX + 0.5, y: HY + 0.5, r: R, p: fireP }];
+  for (const t of TORCHES) {
+    const tr = torchAnim.get(t.id) || 0;
+    if (tr > 0.05) artLights.push({ x: t.x + 0.5, y: t.y + 0.5, r: tr, p: 0.8 * Math.min(1, 0.4 + (t.fuel || 0) / 24) });
+  }
+  artNight = nightAlpha();
+  // the sun crosses from east to west; its shadows swing with it
+  const f = G.day % 1;
+  artSun = [(f - 0.55) * 1.5, 0.42];
+}
+function lightAt(x, y) {
+  let best = 0, lx = HX + 0.5, ly = HY + 0.5;
+  for (const L of artLights) {
+    const d = Math.hypot(x - L.x, y - L.y);
+    const k = clamp(1.12 - d / (L.r + 0.5), 0, 1) * L.p;
+    if (k > best) { best = k; lx = L.x; ly = L.y; }
+  }
+  const dx = lx - x, dy = ly - y, dd = Math.hypot(dx, dy) || 1;
+  _la.k = best; _la.ax = dx / dd; _la.ay = dy / dd;
+  // detail: how much of the thing the eye is allowed to see
+  _la.det = best > 0.02 ? clamp(best * 1.35 + (1 - artNight) * 0.22, 0, 1) : 0;
+  // shadows: thrown by the sun by day, by the nearest flame by night
+  const n = artNight * Math.min(1, best * 2.2);
+  _la.sx = artSun[0] * (1 - n) - _la.ax * n * 1.1;
+  _la.sy = artSun[1] * (1 - n) - _la.ay * n * 1.1;
+  // the warm rim on the fire-facing side — strongest at night
+  _la.rim = best * (0.12 + 0.6 * artNight);
+  return _la;
+}
+function castShadow(cx, cy, rx, ry, L, a) {
+  ctx.fillStyle = `rgba(4,6,9,${(a || 0.26) * (0.35 + 0.65 * L.det)})`;
+  ctx.beginPath(); ctx.ellipse(cx + L.sx * rx * 0.9, cy + L.sy * ry * 1.4, rx * (1 + Math.abs(L.sx) * 0.5), ry, 0, 0, 7); ctx.fill();
+}
+
+/* ---------- the ground: a painted wash, cached, repainted only where the world changes ---------- */
+const GS = 2;                                    // cache resolution (px per world px)
+const groundCv = document.createElement('canvas');
+const gctx = groundCv.getContext('2d');
+let groundKey = '', groundKinds = null;
+function groundKind(t) {
+  const k = t.t;
+  if (k === 'water') return 'w';
+  if (k === 'tree' || k === 'ancient') return 'f';
+  if (k === 'stone') return 's';
+  if (k === 'road') return 'r';
+  return 'g';
+}
+function groundPalette() {
+  const b = seasonBlend(), st = bstyle();
+  const tq = Math.round(b.t * 5) / 5;
+  const grass = mixRgb(hexRgb(st.grass[b.s]), hexRgb(st.grass[b.next]), tq);
+  const water = hexRgb(st.water);
+  const snow = Math.round(snowAmount() * 5) / 5;
+  const winter = season() === 3;
+  return {
+    g: grass, f: mixRgb(grass, [26, 22, 15], 0.3), s: mixRgb(grass, [64, 64, 66], 0.5), r: [54, 54, 60],
+    w: water, deep: mixRgb(water, [5, 10, 20], 0.45), shallow: mixRgb(water, [96, 116, 104], 0.25), ice: [118, 142, 160],
+    snow, winter, key: `${G.seedStr}|${b.s}|${tq}|${snow}|${winter}`,
+  };
+}
+function groundBase(P, x, y, kind) {
+  if (kind !== 'w') return P[kind];
+  if (P.winter) return P.ice;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const nx = x + dx, ny = y + dy;
+    if (nx >= 0 && ny >= 0 && nx < W && ny < H && groundKinds[idx(nx, ny)] !== 'w') return P.shallow;
+  }
+  return P.deep;
+}
+/* broad, slow variation across the land — the wash is uneven the way real ground is */
+function groundPatch(x, y) {
+  const c = 6, fx = x / c, fy = y / c, ix = Math.floor(fx), iy = Math.floor(fy);
+  const v = (a, b) => (tHash(a * 31 + 7, b * 17 + 3) % 1000) / 1000;
+  const tx = fx - ix, ty = fy - iy, sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+  const n = lerp(lerp(v(ix, iy), v(ix + 1, iy), sx), lerp(v(ix, iy + 1), v(ix + 1, iy + 1), sx), sy);
+  return 0.9 + n * 0.18;
+}
+/* repaint a rectangle of tiles (clipped), letting each tile's blots spill into its neighbours */
+function paintGround(P, rx0, ry0, rx1, ry1) {
+  const g = gctx;
+  g.save();
+  g.setTransform(GS, 0, 0, GS, 0, 0);
+  g.beginPath(); g.rect(rx0 * TILE, ry0 * TILE, (rx1 - rx0) * TILE, (ry1 - ry0) * TILE); g.clip();
+  const ax0 = Math.max(0, rx0 - 1), ay0 = Math.max(0, ry0 - 1), ax1 = Math.min(W, rx1 + 1), ay1 = Math.min(H, ry1 + 1);
+  // 1 · the open land everywhere, as one flat uneven wash
+  for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+    const pl = groundPatch(x, y);
+    g.fillStyle = css(P.g.map(c => Math.min(255, c * pl)));
+    g.fillRect(x * TILE - 0.25, y * TILE - 0.25, TILE + 0.5, TILE + 0.5);
+  }
+  // 1b · then forest floor, stone, road and water laid over it as overlapping rounds —
+  //      a lake or a wood is the union of soft shapes, so its edge is never a staircase
+  const sx0 = Math.max(0, rx0 - 2), sy0 = Math.max(0, ry0 - 2), sx1 = Math.min(W, rx1 + 2), sy1 = Math.min(H, ry1 + 2);
+  for (const layer of ['f', 's', 'r', 'shallow', 'deep']) {
+    for (let y = sy0; y < sy1; y++) for (let x = sx0; x < sx1; x++) {
+      const kind = groundKinds[idx(x, y)];
+      const base = groundBase(P, x, y, kind);
+      // shallows (or winter ice) first, then the deep water inside them
+      const want = layer === 'shallow' ? kind === 'w' && base !== P.deep
+        : layer === 'deep' ? kind === 'w' && base === P.deep
+        : kind === layer;
+      if (!want) continue;
+      const h = tHash(x, y), pl = groundPatch(x, y);
+      // a lone tree or rock gets a small faint patch; only a real wood gets a canopy floor
+      let near = 8, col = base;
+      if (layer === 'f' || layer === 's') {
+        near = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if ((dx || dy) && nx >= 0 && ny >= 0 && nx < W && ny < H && groundKinds[idx(nx, ny)] === layer) near++;
+        }
+        if (near < 3) col = mixRgb(base, P.g, 0.55 - near * 0.15);
+      }
+      g.fillStyle = css(col.map(c => Math.min(255, c * pl)));
+      if (layer === 'r') { g.fillRect(x * TILE, y * TILE, TILE, TILE); continue; }
+      const rr = layer === 'deep' ? 9.5 : near < 3 ? 6 + near * 1.4 : 10.6 + (h % 3) * 0.4;
+      g.beginPath(); g.arc(x * TILE + 8 + ((h >> 2) % 3 - 1) * 0.6, y * TILE + 8 + ((h >> 4) % 3 - 1) * 0.6, rr, 0, 7); g.fill();
+    }
+  }
+  // 2 · soft blots that cross tile edges, so no seam ever reads as a grid
+  for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+    const kind = groundKinds[idx(x, y)], h = tHash(x, y);
+    const base = groundBase(P, x, y, kind), pl = groundPatch(x, y);
+    for (let i = 0; i < 2; i++) {
+      const hh = tHash(x * 3 + i * 101, y * 5 + i * 37);
+      const lum = pl * (0.95 + ((hh >> 3) % 11) * 0.01);
+      g.fillStyle = css(base.map(c => Math.min(255, c * lum)), 0.38);
+      g.beginPath();
+      g.ellipse(x * TILE + (hh % 17) - 0.5, y * TILE + ((hh >> 5) % 17) - 0.5, 6 + (hh % 6), 4 + ((hh >> 2) % 5), ((hh >> 7) % 13) * 0.25, 0, 7);
+      g.fill();
+    }
+  }
+  // 3 · a few marks, and only a few: tufts, pebbles, the grain of water or ice
+  g.lineCap = 'round';
+  for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+    const kind = groundKinds[idx(x, y)], h = tHash(x, y), px = x * TILE, py = y * TILE;
+    if (kind === 'g' && h % 3 === 0 && P.snow < 0.6) {
+      g.strokeStyle = css(P.g.map(c => Math.min(255, c * 1.35)), 0.5); g.lineWidth = 0.6;
+      const tx = px + 2 + (h % 12), ty = py + 4 + ((h >> 4) % 10);
+      g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx - 0.8, ty - 2.2); g.moveTo(tx + 0.6, ty); g.lineTo(tx + 1.2, ty - 2); g.stroke();
+    } else if (kind === 'f' && h % 2 === 0) {
+      g.fillStyle = 'rgba(70,52,30,0.35)';                       // needles and leaf litter
+      g.fillRect(px + (h % 13), py + ((h >> 3) % 13), 1.6, 0.8);
+    } else if (kind === 's') {
+      g.fillStyle = 'rgba(150,150,150,0.18)';
+      g.beginPath(); g.arc(px + 3 + (h % 10), py + 3 + ((h >> 3) % 10), 1, 0, 7); g.fill();
+    } else if (kind === 'w') {
+      g.strokeStyle = P.winter ? 'rgba(230,240,250,0.22)' : 'rgba(200,225,240,0.07)'; g.lineWidth = 0.6;
+      g.beginPath();
+      if (P.winter) { g.moveTo(px + 2 + (h % 5), py + 3); g.lineTo(px + 9, py + 7 + (h % 4)); g.lineTo(px + 14, py + 6); }
+      else { g.moveTo(px + 2 + (h % 6), py + 5 + (h % 7)); g.lineTo(px + 8 + (h % 6), py + 5 + (h % 7)); }
+      g.stroke();
+    }
+  }
+  // 4 · snow lies on everything but open water
+  if (P.snow > 0) {
+    for (let y = ay0; y < ay1; y++) for (let x = ax0; x < ax1; x++) {
+      const kind = groundKinds[idx(x, y)], h = tHash(x, y);
+      if (kind === 'w' && !P.winter) continue;
+      // snow lies thicker in some hollows than others — the same slow field as the ground
+      const drift = (groundPatch(x + 40, y + 40) - 0.9) / 0.18;
+      // exact tile rects: translucent fills must never overlap, or every seam doubles into a grid line
+      g.fillStyle = `rgba(226,232,240,${P.snow * (kind === 'w' ? 0.16 : 0.16 + drift * 0.2)})`;
+      g.fillRect(x * TILE, y * TILE, TILE, TILE);
+    }
+  }
+  g.restore();
+}
+function ensureGround() {
+  if (groundCv.width !== W * TILE * GS) { groundCv.width = W * TILE * GS; groundCv.height = H * TILE * GS; groundKey = ''; }
+  const P = groundPalette();
+  if (P.key !== groundKey || !groundKinds) {
+    groundKey = P.key;
+    groundKinds = G.tiles.map(groundKind);
+    paintGround(P, 0, 0, W, H);
+    return;
+  }
+  // only where the world itself changed: a forest felled, a meadow grown over
+  let n = 0;
+  for (let i = 0; i < G.tiles.length; i++) {
+    const k = groundKind(G.tiles[i]);
+    if (k === groundKinds[i]) continue;
+    groundKinds[i] = k;
+    const x = i % W, y = (i / W) | 0;
+    paintGround(P, Math.max(0, x - 1), Math.max(0, y - 1), Math.min(W, x + 2), Math.min(H, y + 2));
+    if (++n > 60) break;                          // the rest can wait a frame
+  }
+}
+
+/* ---------- trees: the forest is the dark's border, so it gets the most care ---------- */
+const PINE_SHARE = { alpine: 0.8, heartwood: 0.35, coast: 0.45, lakeland: 0.3, riverlands: 0.25, meadow: 0.15 };
+const LEAVES = [                                  // spring, summer, autumn (winter: bare)
+  ['#5c8a3c', '#52803a', '#66944a', '#4f7c36'],
+  ['#3f6131', '#46692f', '#3a5a2d', '#4b6f35'],
+  ['#9a6a28', '#8a4f24', '#a88a34', '#7a5a26'],
+];
+const PINES = ['#2c4a32', '#30503a', '#294430'];
+function leafHex(h) {
+  const b = seasonBlend(), s = b.s;
+  if (s === 3) return null;
+  const a = LEAVES[s][h % 4];
+  if (b.t > 0.5 && b.next !== 3) return LEAVES[b.next][h % 4];   // the turn creeps through the wood
+  return a;
+}
+function drawTree(x, y, t, h, L, shake, snowA, now) {
+  const jx = ((h >> 3) % 3) - 1, jy = ((h >> 5) % 3) - 1;
+  const cx = x * TILE + 8 + jx + shake, cy = y * TILE + 7 + jy;
+  const r = (2.2 + (t.amt / 10) * 3.6) * (0.85 + ((h >> 7) % 4) * 0.08);
+  const det = L.det;
+  // (the raw tile hash is lumpy in its high bits; mix it before letting it choose a species)
+  let m = Math.imul(h ^ (h >>> 16), 0x45d9f3b); m = Math.imul(m ^ (m >>> 16), 0x45d9f3b); m = (m ^ (m >>> 16)) >>> 0;
+  const pine = (m % 1000) / 1000 < (PINE_SHARE[G.biome] || 0.3);
+  const rimA = L.rim;
+  ctx.fillStyle = lit('#3e2d1c', det);
+  ctx.fillRect(cx - 0.7, cy + r * 0.45, 1.4, r * 0.75 + 1);
+  if (pine) {
+    const hgt = r * 2.5, w = r * 1.2, base = PINES[h % 3];
+    const top = cy - hgt * 0.62;
+    for (let i = 0; i < 3; i++) {
+      const ay = top + i * hgt * 0.26, by = ay + hgt * 0.46, hw = w * (0.5 + i * 0.25);
+      ctx.fillStyle = lit(base, det * 0.85);
+      ctx.beginPath(); ctx.moveTo(cx, ay); ctx.lineTo(cx - hw, by); ctx.lineTo(cx + hw, by); ctx.closePath(); ctx.fill();
+      if (det > 0.15) {                               // the half that faces the light
+        const sd = L.ax >= 0 ? 1 : -1;
+        ctx.fillStyle = lit('#5a8a5a', det * 0.75);
+        ctx.globalAlpha = 0.35 * det;
+        ctx.beginPath(); ctx.moveTo(cx, ay); ctx.lineTo(cx + hw * sd, by); ctx.lineTo(cx + hw * 0.15 * sd, by); ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      if (snowA > 0.2) {
+        ctx.fillStyle = `rgba(235,240,246,${snowA * 0.75})`;
+        ctx.beginPath(); ctx.moveTo(cx, ay); ctx.lineTo(cx - hw * 0.45, ay + hgt * 0.2); ctx.lineTo(cx + hw * 0.45, ay + hgt * 0.2); ctx.closePath(); ctx.fill();
+      }
+      if (rimA > 0.04) {                                // the lit edge of each tier, not one long stick
+        const sd = L.ax >= 0 ? 1 : -1;
+        ctx.strokeStyle = `rgba(255,190,110,${rimA})`; ctx.lineWidth = 0.6;
+        ctx.beginPath(); ctx.moveTo(cx, ay); ctx.lineTo(cx + hw * sd * 0.85, ay + (by - ay) * 0.85); ctx.stroke();
+      }
+    }
+    return;
+  }
+  const leaf = leafHex(h);
+  if (!leaf) {
+    // winter: bare limbs — the shape of a tree, and the reader supplies the rest
+    ctx.strokeStyle = lit('#4a3a2a', det); ctx.lineWidth = 0.8; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = -Math.PI / 2 + (i - 1.5) * 0.45 + ((h >> (i + 2)) % 3 - 1) * 0.1;
+      ctx.moveTo(cx, cy + r * 0.5); ctx.lineTo(cx + Math.cos(a) * r * 1.1, cy + r * 0.3 + Math.sin(a) * r * 1.1);
+    }
+    ctx.stroke();
+    if (snowA > 0.2) { ctx.fillStyle = `rgba(235,240,246,${snowA * 0.5})`; ctx.fillRect(cx - r * 0.6, cy - r * 0.55, r * 1.2, 0.8); }
+    if (rimA > 0.04) { ctx.strokeStyle = `rgba(255,190,110,${rimA * 0.8})`; ctx.lineWidth = 0.5; ctx.beginPath(); ctx.moveTo(cx, cy + r * 0.5); ctx.lineTo(cx + L.ax * r, cy - r * 0.6); ctx.stroke(); }
+    return;
+  }
+  // three soft lobes in shadow, one lit lobe leaning toward the flame, one warm rim
+  ctx.fillStyle = lit(leaf, det * 0.7);
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.1, r, 0, 7);
+  ctx.arc(cx - r * 0.58, cy + r * 0.28, r * 0.68, 0, 7);
+  ctx.arc(cx + r * 0.58, cy + r * 0.24, r * 0.7, 0, 7);
+  ctx.fill();
+  if (det > 0.12) {
+    ctx.globalAlpha = 0.25 + 0.6 * det;
+    ctx.fillStyle = lit(leaf, det);
+    ctx.beginPath(); ctx.arc(cx + L.ax * r * 0.32, cy - r * 0.15 + L.ay * r * 0.3, r * 0.62, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  if (snowA > 0.2) { ctx.fillStyle = `rgba(235,240,246,${snowA * 0.55})`; ctx.beginPath(); ctx.arc(cx, cy - r * 0.2, r * 0.75, Math.PI, 0); ctx.fill(); }
+  if (rimA > 0.04) {
+    const a0 = Math.atan2(L.ay, L.ax);
+    ctx.strokeStyle = `rgba(255,190,110,${rimA})`; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.1, r, a0 - 0.8, a0 + 0.8); ctx.stroke();
+  }
+}
+
+/* from far away a tree is only a shape: batch them by colour, one fill per colour */
+function treeLOD(x, y, t, h, L, buckets) {
+  const cx = x * TILE + 8, cy = y * TILE + 7;
+  const r = (2.2 + (t.amt / 10) * 3.6) * 1.05;
+  let m = Math.imul(h ^ (h >>> 16), 0x45d9f3b); m = Math.imul(m ^ (m >>> 16), 0x45d9f3b); m = (m ^ (m >>> 16)) >>> 0;
+  const pine = (m % 1000) / 1000 < (PINE_SHARE[G.biome] || 0.3);
+  const leaf = pine ? PINES[h % 3] : (leafHex(h) || '#4a3a2a');
+  const col = lit(leaf, L.det * 0.8);
+  let p = buckets.get(col);
+  if (!p) { p = new Path2D(); buckets.set(col, p); }
+  if (pine) { p.moveTo(cx, cy - r * 1.6); p.lineTo(cx - r * 1.1, cy + r * 0.9); p.lineTo(cx + r * 1.1, cy + r * 0.9); p.closePath(); }
+  else { const rr = leafHex(h) ? r : r * 0.6; p.moveTo(cx + rr, cy); p.arc(cx, cy, rr, 0, Math.PI * 2); }
+}
+
+/* ---------- fire, drawn rather than typed ---------- */
+function flameTongue(x, y, w, hgt, sway) {
+  ctx.beginPath();
+  ctx.moveTo(x - w, y);
+  ctx.bezierCurveTo(x - w * 1.05, y - hgt * 0.45, x - w * 0.3 + sway * 0.5, y - hgt * 0.7, x + sway, y - hgt);
+  ctx.bezierCurveTo(x + w * 0.3 + sway * 0.5, y - hgt * 0.7, x + w * 1.05, y - hgt * 0.45, x + w, y);
+  ctx.quadraticCurveTo(x, y + w * 0.5, x - w, y);
+  ctx.fill();
+}
+/* power 0..1 sets the height; seed keeps neighbouring fires out of step */
+function drawFlame(x, y, size, power, now, seed) {
+  const t = now / 1000 + (seed || 0);
+  const hgt = size * (0.55 + 0.6 * power);
+  const sway = Math.sin(t * 2.3) * size * 0.12 + Math.sin(t * 5.7) * size * 0.05;
+  ctx.fillStyle = 'rgba(200,60,20,0.85)';
+  flameTongue(x - size * 0.22, y, size * 0.28, hgt * (0.7 + 0.1 * Math.sin(t * 4.1)), sway - size * 0.08);
+  flameTongue(x + size * 0.24, y, size * 0.26, hgt * (0.66 + 0.1 * Math.sin(t * 3.3 + 1)), sway + size * 0.08);
+  ctx.fillStyle = 'rgba(240,120,40,0.92)';
+  flameTongue(x, y, size * 0.36, hgt * (0.95 + 0.06 * Math.sin(t * 6.1)), sway);
+  ctx.fillStyle = 'rgba(255,200,90,0.95)';
+  flameTongue(x, y, size * 0.22, hgt * (0.62 + 0.06 * Math.sin(t * 7.3)), sway * 0.7);
+  ctx.fillStyle = 'rgba(255,245,200,0.9)';
+  flameTongue(x, y, size * 0.1, hgt * 0.32, sway * 0.4);
+}
+function drawLogs(x, y, size, charred) {
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = charred ? '#2a2420' : '#4a3422'; ctx.lineWidth = size * 0.18;
+  ctx.beginPath(); ctx.moveTo(x - size * 0.5, y + size * 0.12); ctx.lineTo(x + size * 0.45, y - size * 0.06);
+  ctx.moveTo(x - size * 0.45, y - size * 0.06); ctx.lineTo(x + size * 0.5, y + size * 0.12); ctx.stroke();
+}
+
+/* ---------- atmosphere: mist at the rim, eyes beyond it, the grain of an old print ---------- */
+const mistSprite = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(170,180,195,1)'); gr.addColorStop(1, 'rgba(170,180,195,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return c;
+})();
+const grainPattern = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 96;
+  const g = c.getContext('2d'), img = g.createImageData(96, 96);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.random() < 0.5 ? 0 : 255;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = Math.random() * 26;
+  }
+  g.putImageData(img, 0, 0);
+  return ctx.createPattern(c, 'repeat');
+})();
+const MIST = Array.from({ length: 22 }, (_, i) => ({ a: i / 22 * Math.PI * 2 + Math.random() * 0.2, d: 0.2 + Math.random() * 2.4, s: 2.2 + Math.random() * 2.6, v: (Math.random() - 0.5) * 0.02, p: Math.random() * 6 }));
 
 function draw() {
   const cw = canvas.width / dpr, ch = canvas.height / dpr;
@@ -1340,16 +1818,30 @@ function draw() {
   const x1 = clamp(Math.ceil((cw - cam.x) / cam.z / TILE), 0, W);
   const y1 = clamp(Math.ceil((ch - cam.y) / cam.z / TILE), 0, H);
 
+  prepArtLights(R);
+  ensureGround();
+  // the painted ground, in a single stroke
+  {
+    const sx = x0 * TILE, sy = y0 * TILE, sw = (x1 - x0) * TILE, sh = (y1 - y0) * TILE;
+    if (sw > 0 && sh > 0) ctx.drawImage(groundCv, sx * GS, sy * GS, sw * GS, sh * GS, sx, sy, sw, sh);
+  }
+
+  // things are drawn a little past the light's edge, so the dark can swallow them gently
   const litDraw = (x, y) => {
-    const dx = x - HX, dy = y - HY;
-    if (dx * dx + dy * dy <= R * R) return true;
+    const dx = x - HX, dy = y - HY, rm = R + 1.6;
+    if (dx * dx + dy * dy <= rm * rm) return true;
     for (const t of TORCHES) {
-      if ((t.fuel || 0) <= 0 || t.ruined) continue;
+      const tr = torchAnim.get(t.id) || 0;
+      if (tr <= 0.05) continue;
       const a = x - t.x, b = y - t.y;
-      if (a * a + b * b <= TORCH_R * TORCH_R) return true;
+      if (a * a + b * b <= (tr + 1.2) * (tr + 1.2)) return true;
     }
+    // the ground under a brazier still standing is always seen, lit or cold
+    for (const t of TORCHES) if (t.x === x && t.y === y) return true;
     return false;
   };
+  // scouted ground is seen without light: shapes only, in ink
+  const inkL = () => { _la.k = 0; _la.det = 0; _la.rim = 0; _la.ax = 0; _la.ay = -1; _la.sx = artSun[0] * 0.5; _la.sy = 0.3; return _la; };
 
   // who is touching what right now — the world reacts to hands on it
   const activeTiles = new Set(), busyCrews = new Set();
@@ -1362,64 +1854,86 @@ function draw() {
   }
   // lookouts and scouts grant grey, lightless sight
   const visSrcs = visionSources();
-
+  const seenTiles = [];
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const tileLit = litDraw(x, y);
-    const tileScouted = !tileLit && visSrcs.length && isScouted(x + 0.5, y + 0.5, visSrcs);
-    if (!tileLit && !tileScouted) continue;
+    if (!tileLit && !(visSrcs.length && isScouted(x + 0.5, y + 0.5, visSrcs))) continue;
+    seenTiles.push(x, y, tileLit ? 1 : 0);
+  }
+  // from far out, detail is spent where the eye can find it: trees become batched shapes
+  const lod = cam.z < 1.4;
+  const farShadows = lod ? new Path2D() : null;
+  // first pass: every upright thing throws its shadow before anything stands on it
+  for (let i = 0; i < seenTiles.length; i += 3) {
+    const x = seenTiles[i], y = seenTiles[i + 1], t = tile(x, y);
+    let r = 0;
+    if (t.t === 'tree' && t.amt > 0) r = 2.4 + t.amt / 10 * 3.4;
+    else if (t.t === 'ancient') r = 6;
+    else if (t.t === 'berry') r = 3.2;
+    else if (t.t === 'stone' || t.t === 'ruin' || LANDMARK_TILES.has(t.t)) r = 5;
+    if (!r) continue;
+    const L = seenTiles[i + 2] ? lightAt(x + 0.5, y + 0.5) : inkL();
+    if (lod) { const sx = x * TILE + 8 + L.sx * r * 0.9, sy = y * TILE + 9 + r * 0.45 + L.sy * r * 0.6; farShadows.moveTo(sx + r, sy); farShadows.ellipse(sx, sy, r, r * 0.42, 0, 0, Math.PI * 2); }
+    else castShadow(x * TILE + 8, y * TILE + 9 + r * 0.45, r, r * 0.42, L);
+  }
+  if (lod) { ctx.fillStyle = 'rgba(4,6,9,0.2)'; ctx.fill(farShadows); }
+  const farTrees = lod ? new Map() : null;
+
+  for (let i = 0; i < seenTiles.length; i += 3) {
+    const x = seenTiles[i], y = seenTiles[i + 1];
     const t = tile(x, y);
     const px = x * TILE, py = y * TILE;
     const h = tHash(x, y);
-    let bg = t.t === 'grass' || t.t === 'berry' ? grassC : t.t === 'water' ? bstyle().water : TILE_BG[t.t];
-    if (winter && t.t === 'water') bg = '#7d96aa';
-    ctx.fillStyle = bg;
-    ctx.fillRect(px, py, TILE, TILE);
-    ctx.fillStyle = `rgba(255,255,255,${(h % 5) * 0.007})`;
-    ctx.fillRect(px, py, TILE, TILE);
-    if ((t.t === 'grass') && (h % 7) === 0 && snowA < 0.3) {
-      ctx.fillStyle = 'rgba(150,180,90,0.25)';
-      ctx.fillRect(px + (h % 11), py + (h % 9), 1.5, 2.5);
-    }
-    if (snowA > 0.05 && (t.t === 'grass' || t.t === 'berry')) {
-      ctx.fillStyle = `rgba(235,240,245,${snowA * (0.1 + (h % 4) * 0.03)})`;
-      ctx.fillRect(px, py, TILE, TILE);
-    }
-
+    const L = seenTiles[i + 2] ? lightAt(x + 0.5, y + 0.5) : inkL();
     const jx = ((h >> 3) % 3) - 1, jy = ((h >> 5) % 3) - 1;
     const shake = activeTiles.has(idx(x, y)) ? Math.sin(now / 55 + x * 3) * 0.7 : 0;
     if (t.t === 'tree' && t.amt > 0) {
-      const r = (2 + (t.amt / 10) * 3.5) * (0.85 + ((h >> 7) % 4) * 0.08);
-      const cx2 = px + 8 + jx + shake, cy2 = py + 7 + jy;
-      ctx.fillStyle = '#54401f'; ctx.fillRect(cx2 - 0.8, cy2 + 1, 1.6, 5);
-      ctx.fillStyle = winter ? ['#36503c', '#324a38', '#3a5440'][h % 3] : ['#3a5c2e', '#42662f', '#37552c', '#456b33'][h % 4];
-      ctx.beginPath(); ctx.arc(cx2, cy2, r, 0, 7); ctx.fill();
-      if ((h >> 9) % 3 === 0) { ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.beginPath(); ctx.arc(cx2 - r * 0.3, cy2 - r * 0.3, r * 0.45, 0, 7); ctx.fill(); }
-      ctx.fillStyle = 'rgba(0,0,0,0.18)';
-      ctx.beginPath(); ctx.arc(cx2, cy2 + 1.5, r * 0.7, 0, Math.PI); ctx.fill();
-      if (snowA > 0.2) { ctx.fillStyle = `rgba(235,240,245,${snowA * 0.55})`; ctx.beginPath(); ctx.arc(cx2, cy2 - 1, r * 0.7, Math.PI, 0); ctx.fill(); }
+      if (lod) treeLOD(x, y, t, h, L, farTrees);
+      else drawTree(x, y, t, h, L, shake, snowA, now);
     } else if (t.t === 'ancient') {
-      ctx.fillStyle = `rgba(110,240,200,${0.12 + 0.08 * Math.sin(now / 400 + x)})`;
-      ctx.beginPath(); ctx.arc(px + 8, py + 8, 7.5, 0, 7); ctx.fill();
-      ctx.fillStyle = '#4d8f72';
-      ctx.beginPath(); ctx.arc(px + 8, py + 7, 5, 0, 7); ctx.fill();
-      ctx.fillStyle = '#7fe0c8';
-      ctx.beginPath(); ctx.arc(px + 8, py + 7, 2, 0, 7); ctx.fill();
+      // an old giant, dark as the wood around it — but lit from inside, so it is never only ink
+      const cx = px + 8, cy = py + 6, pulse = 0.5 + 0.5 * Math.sin(now / 900 + x);
+      ctx.fillStyle = `rgba(110,240,200,${0.04 + 0.05 * pulse})`;
+      ctx.beginPath(); ctx.arc(cx, cy + 1, 8, 0, 7); ctx.fill();
+      ctx.fillStyle = lit('#3e2d1c', L.det); ctx.fillRect(cx - 1.2, cy + 3, 2.4, 6);
+      ctx.fillStyle = lit('#24463c', 0.25 + L.det * 0.6);
+      ctx.beginPath(); ctx.arc(cx, cy - 0.5, 5.8, 0, 7); ctx.arc(cx - 3.6, cy + 2, 4, 0, 7); ctx.arc(cx + 3.6, cy + 1.8, 4.2, 0, 7); ctx.fill();
+      ctx.fillStyle = `rgba(160,255,225,${0.5 + 0.4 * pulse})`;
+      for (let k = 0; k < 5; k++) { const hh = h >> (k * 3); ctx.beginPath(); ctx.arc(cx - 4 + (hh % 9), cy - 3 + ((hh >> 2) % 7), 0.55 + (k === 0 ? 0.5 : 0), 0, 7); ctx.fill(); }
+      if (L.rim > 0.04) { const a0 = Math.atan2(L.ay, L.ax); ctx.strokeStyle = `rgba(255,190,110,${L.rim})`; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(cx, cy - 0.5, 5.8, a0 - 0.8, a0 + 0.8); ctx.stroke(); }
     } else if (t.t === 'berry') {
-      ctx.fillStyle = ['#3a5c2e', '#34532a', '#406432'][h % 3];
-      ctx.beginPath(); ctx.arc(px + 8 + jx + shake, py + 9 + jy, 3.4 + (h % 3) * 0.5, 0, 7); ctx.fill();
-      ctx.fillStyle = t.amt > 1 ? '#c2455a' : '#5b4248';
-      ctx.beginPath();
-      ctx.arc(px + 6 + jx, py + 8 + jy, 1.2, 0, 7); ctx.arc(px + 10 + jx, py + 7 + jy, 1.2, 0, 7); ctx.arc(px + 8 + jx, py + 11 + jy, 1.2, 0, 7);
-      ctx.fill();
+      const cx = px + 8 + jx + shake, cy = py + 9 + jy, rr = 3.2 + (h % 3) * 0.5;
+      ctx.fillStyle = lit(['#3a5c2e', '#34532a', '#406432'][h % 3], L.det * 0.8);
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, 7); ctx.arc(cx - rr * 0.6, cy + 0.8, rr * 0.7, 0, 7); ctx.arc(cx + rr * 0.6, cy + 0.6, rr * 0.7, 0, 7); ctx.fill();
+      if (L.det > 0.25 && !winter) {             // the berries are a detail: only good light (and a living season) shows them
+        ctx.fillStyle = t.amt > 1 ? lit('#c2455a', L.det) : lit('#5b4248', L.det);
+        ctx.beginPath();
+        ctx.arc(px + 6 + jx, py + 8 + jy, 1.1, 0, 7); ctx.arc(px + 10 + jx, py + 7.5 + jy, 1.1, 0, 7); ctx.arc(px + 8.5 + jx, py + 10.5 + jy, 1.1, 0, 7);
+        ctx.fill();
+      }
+      if (L.rim > 0.04) { const a0 = Math.atan2(L.ay, L.ax); ctx.strokeStyle = `rgba(255,190,110,${L.rim * 0.8})`; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.arc(cx, cy, rr, a0 - 0.7, a0 + 0.7); ctx.stroke(); }
     } else if (t.t === 'stone') {
       const v = h % 3;
-      ctx.fillStyle = ['#5d646e', '#565d66', '#646b75'][v];
-      ctx.beginPath();
-      if (v === 0) { ctx.moveTo(px + 3, py + 12); ctx.lineTo(px + 6, py + 5); ctx.lineTo(px + 10, py + 8); ctx.lineTo(px + 13, py + 4); ctx.lineTo(px + 14, py + 12); }
-      else if (v === 1) { ctx.moveTo(px + 2, py + 13); ctx.lineTo(px + 5, py + 6); ctx.lineTo(px + 9, py + 9); ctx.lineTo(px + 14, py + 7); ctx.lineTo(px + 13, py + 13); }
-      else { ctx.moveTo(px + 4, py + 12); ctx.lineTo(px + 5, py + 7); ctx.lineTo(px + 8, py + 3); ctx.lineTo(px + 12, py + 7); ctx.lineTo(px + 12, py + 12); }
+      const pts = [
+        [[3, 12], [6, 5], [10, 8], [13, 4], [14, 12]],
+        [[2, 13], [5, 6], [9, 9], [14, 7], [13, 13]],
+        [[4, 12], [5, 7], [8, 3], [12, 7], [12, 12]],
+      ][v];
+      ctx.fillStyle = lit(['#5d646e', '#565d66', '#646b75'][v], L.det * 0.85);
+      ctx.beginPath(); ctx.moveTo(px + pts[0][0], py + pts[0][1]);
+      for (const [qx, qy] of pts.slice(1)) ctx.lineTo(px + qx, py + qy);
       ctx.closePath(); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(px + 5 + jx, py + 8 + jy, 3, 2.5);
+      // the face that turns to the light
+      if (L.det > 0.1) {
+        ctx.fillStyle = `rgba(255,236,200,${0.1 + 0.2 * L.det})`;
+        const mid = pts[2];
+        ctx.beginPath(); ctx.moveTo(px + mid[0], py + mid[1]);
+        const side = L.ax >= 0 ? pts.slice(2) : pts.slice(0, 3).reverse();
+        for (const [qx, qy] of side) ctx.lineTo(px + qx, py + qy);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.strokeStyle = `rgba(10,12,16,${0.25 + 0.2 * L.det})`; ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(px + pts[1][0] + 1, py + pts[1][1] + 2); ctx.lineTo(px + pts[2][0], py + pts[2][1] + 3); ctx.stroke();
     } else if (t.t === 'ruin') {
       ctx.fillStyle = '#8c8798';
       ctx.fillRect(px + 4, py + 5, 2.5, 8); ctx.fillRect(px + 10, py + 5, 2.5, 8); ctx.fillRect(px + 3, py + 4, 10.5, 2);
@@ -1430,6 +1944,13 @@ function draw() {
         ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 0.7;
         ctx.beginPath(); ctx.moveTo(px + 3, py + 4 + (h % 4)); ctx.lineTo(px + 12, py + 10 - (h % 4)); ctx.stroke();
       } else {
+        // at night the fire lies across the water in broken warm strokes
+        if (L.k > 0.08 && artNight > 0.25) {
+          ctx.fillStyle = `rgba(255,170,80,${0.32 * L.k * artNight})`;
+          const wv = Math.sin(now / 420 + x * 1.3 + y);
+          ctx.fillRect(px + 3 + wv * 1.5, py + 5, 6 - Math.abs(wv) * 2, 0.8);
+          ctx.fillRect(px + 6 - wv, py + 10, 4 + wv, 0.7);
+        }
         // the water breathes, barely
         ctx.fillStyle = 'rgba(255,255,255,0.035)';
         ctx.fillRect(px + 3 + Math.sin(now / 1600 + x * 0.7 + y) * 1.2, py + 5 + (h % 5), 5, 1);
@@ -1493,13 +2014,54 @@ function draw() {
       ctx.fillRect(px + 5, py + 4.5, 2.4, 2.4); ctx.fillRect(px + 8.6, py + 4.5, 2.4, 2.4);   // dark windows
       ctx.fillStyle = '#2a2a30';
       ctx.beginPath(); ctx.arc(px + 4.5, py + 13, 1.6, 0, 7); ctx.arc(px + 11.5, py + 13, 1.6, 0, 7); ctx.fill();
-    }
-    // scouted ground: seen, not held — grey and unprotected
-    if (tileScouted) {
-      ctx.fillStyle = 'rgba(7,9,13,0.55)';
-      ctx.fillRect(px, py, TILE, TILE);
+    } else if (t.t === 'mast') {
+      // a needle of steel on guy-wires, with one red light that still blinks
+      ctx.strokeStyle = 'rgba(140,150,160,0.35)'; ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(px + 8, py - 10); ctx.lineTo(px + 1, py + 14); ctx.moveTo(px + 8, py - 10); ctx.lineTo(px + 15, py + 14); ctx.stroke();
+      ctx.strokeStyle = '#7d868e'; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(px + 8, py + 15); ctx.lineTo(px + 8, py - 12); ctx.stroke();
+      ctx.lineWidth = 0.6;
+      for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(px + 6.4, py + 11 - i * 6); ctx.lineTo(px + 9.6, py + 11 - i * 6); ctx.stroke(); }
+      if ((now / 1400 + (h % 7) / 7) % 1 < 0.12) {
+        ctx.fillStyle = 'rgba(255,60,50,0.95)';
+        ctx.beginPath(); ctx.arc(px + 8, py - 12.5, 1.1, 0, 7); ctx.fill();
+      }
+      if (G.flags.mastAwake) {              // the listener's stool and lantern at its foot
+        ctx.fillStyle = 'rgba(255,200,100,0.6)'; ctx.beginPath(); ctx.arc(px + 11.5, py + 12.5, 1.3, 0, 7); ctx.fill();
+      }
+    } else if (t.t === 'coldhearth') {
+      // a ring of blackened stones around old moss, a lidded clay pot
+      ctx.fillStyle = 'rgba(70,90,50,0.6)';
+      ctx.beginPath(); ctx.arc(px + 8, py + 9, 3.6, 0, 7); ctx.fill();
+      ctx.fillStyle = '#4a4640';
+      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; ctx.fillRect(px + 8 + Math.cos(a) * 5.4 - 1.2, py + 9 + Math.sin(a) * 4.4 - 1, 2.4, 2); }
+      ctx.fillStyle = '#7a5038'; ctx.beginPath(); ctx.ellipse(px + 13.5, py + 3.5, 1.8, 2.2, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#5d3c2a'; ctx.fillRect(px + 12, py + 1, 3, 1);
+      // something under the moss, very faintly, still warm
+      ctx.fillStyle = `rgba(255,120,50,${0.08 + 0.07 * Math.sin(now / 1100 + h)})`;
+      ctx.beginPath(); ctx.arc(px + 8, py + 9, 2, 0, 7); ctx.fill();
+    } else if (t.t === 'vault') {
+      // a steel door set flat into the hillside
+      ctx.fillStyle = '#3c4048';
+      ctx.beginPath(); ctx.moveTo(px, py + 15); ctx.quadraticCurveTo(px + 8, py - 2, px + 16, py + 15); ctx.fill();
+      ctx.fillStyle = '#6a7078'; ctx.fillRect(px + 4.5, py + 6, 7, 9);
+      ctx.strokeStyle = '#4a5058'; ctx.lineWidth = 0.7; ctx.strokeRect(px + 4.5, py + 6, 7, 9);
+      ctx.beginPath(); ctx.arc(px + 8, py + 10.5, 1.8, 0, 7); ctx.stroke();      // the crest
+      if (t.amt > 0) { ctx.fillStyle = `rgba(255,140,60,${0.18 + 0.1 * Math.sin(now / 800 + h)})`; ctx.fillRect(px + 4.5, py + 14.2, 7, 0.8); }
+    } else if (t.t === 'statue') {
+      // a figure in a long coat pointing at nothing; the face is gone
+      ctx.fillStyle = '#5a5e5a';
+      ctx.fillRect(px + 3.5, py + 12, 9, 3);                                      // plinth
+      ctx.beginPath(); ctx.moveTo(px + 5.5, py + 12); ctx.lineTo(px + 6.5, py + 1); ctx.lineTo(px + 9.5, py + 1); ctx.lineTo(px + 10.5, py + 12); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(px + 8, py - 1, 2, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#5a5e5a'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(px + 9, py + 3); ctx.lineTo(px + 14.5, py - 3); ctx.stroke();
+      ctx.fillStyle = 'rgba(30,30,30,0.5)'; ctx.fillRect(px + 7, py - 2, 2, 1.8);   // the chiselled scar
+      if (G.flags.statueAwake) { ctx.fillStyle = 'rgba(200,190,150,0.5)'; ctx.fillRect(px + 4.5, py + 13.2, 1, 1); ctx.fillRect(px + 10.5, py + 13.4, 1, 1); }
     }
   }
+
+  if (lod) for (const [col, p] of farTrees) { ctx.fillStyle = col; ctx.fill(p); }
 
   // worn paths: lean single roads — and where life truly converges, a full trodden plaza
   ctx.lineCap = 'round';
@@ -1548,11 +2110,33 @@ function draw() {
   ctx.arc((HX + 0.5) * TILE, (HY + 0.5) * TILE, (R + 0.45) * TILE, 0, 7);
   ctx.stroke();
   for (const t of TORCHES) {
-    if ((t.fuel || 0) <= 0 || t.ruined) continue;
-    ctx.strokeStyle = 'rgba(240,170,80,0.09)';
-    ctx.beginPath(); ctx.arc((t.x + 0.5) * TILE, (t.y + 0.5) * TILE, TORCH_R * TILE, 0, 7); ctx.stroke();
+    const tr = torchAnim.get(t.id) || 0;
+    if (tr <= 0.05) continue;
+    ctx.strokeStyle = 'rgba(240,170,80,0.12)';         // the same rim the Hearth wears
+    ctx.beginPath(); ctx.arc((t.x + 0.5) * TILE, (t.y + 0.5) * TILE, (tr + 0.45) * TILE, 0, 7); ctx.stroke();
   }
 
+  // the chain of light: shown while placing a brazier or looking at one (or at the post)
+  const net = TORCHES.length ? brazierNetwork() : null;
+  const selB = selected && selected.kind === 'build' ? byId(selected.id) : null;
+  if (net && (buildMode === 'torch' || buildMode === 'lamplighter' || (selB && (selB.type === 'torch' || selB.type === 'lamplighter')))) {
+    ctx.lineWidth = 1.2; ctx.setLineDash([3, 3]);
+    for (const t of TORCHES) {
+      if (t.ruined) continue;
+      const p = net.parent.get(t.id);
+      if (!p) continue;
+      ctx.strokeStyle = net.linked.has(t.id) ? 'rgba(255,200,110,0.55)' : 'rgba(160,150,140,0.45)';
+      ctx.beginPath(); ctx.moveTo((p[0] + 0.5) * TILE, (p[1] + 0.5) * TILE); ctx.lineTo((t.x + 0.5) * TILE, (t.y + 0.5) * TILE); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // every building throws its shadow before any of them is raised on the page
+  for (const b of G.builds) {
+    if (!litDraw(b.x, b.y) || b.type === 'palisade') continue;
+    const L = lightAt(b.x + 0.5, b.y + 0.5);
+    castShadow(b.x * TILE + 8, b.y * TILE + 13, b.built && !b.ruined ? 6.5 : 5, 2.4, L, 0.32);
+  }
   // buildings
   for (const b of G.builds) {
     if (!litDraw(b.x, b.y)) continue;
@@ -1603,20 +2187,34 @@ function draw() {
       ctx.fillStyle = '#7a6038';
       for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(px + 2.5 + i * 4.5, py + 3); ctx.lineTo(px + 4 + i * 4.5, py); ctx.lineTo(px + 5.5 + i * 4.5, py + 3); ctx.fill(); }
     } else if (b.type === 'torch') {
-      ctx.fillStyle = '#54401f'; ctx.fillRect(px + 7, py + 5, 2.5, 9);
+      if (b.eternal) {
+        // the keepers' ring of stones, around a fire no one lit
+        ctx.fillStyle = '#4a4640';
+        for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; ctx.fillRect(px + 8 + Math.cos(a) * 5.6 - 1.2, py + 10 + Math.sin(a) * 3.6 - 1, 2.4, 2); }
+      }
+      // an iron bowl on three legs; the fire in it is the Hearth's, in miniature
       const tf = b.fuel || 0;
+      ctx.strokeStyle = '#2e2a26'; ctx.lineWidth = 1; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(px + 8, py + 7); ctx.lineTo(px + 5, py + 14); ctx.moveTo(px + 8, py + 7); ctx.lineTo(px + 11, py + 14); ctx.moveTo(px + 8, py + 7); ctx.lineTo(px + 8, py + 14.5); ctx.stroke();
+      ctx.fillStyle = '#3a3430';
+      ctx.beginPath(); ctx.moveTo(px + 3.6, py + 6); ctx.quadraticCurveTo(px + 8, py + 10.5, px + 12.4, py + 6); ctx.closePath(); ctx.fill();
       if (tf > 0) {
-        const fl = (0.5 + 0.5 * Math.min(1, tf / 24)) * (1 + Math.sin(now / 110 + b.x) * 0.25);
-        ctx.fillStyle = 'rgba(255,180,80,0.9)';
-        ctx.beginPath(); ctx.arc(px + 8.2, py + 4, 2.6 * fl, 0, 7); ctx.fill();
-        ctx.fillStyle = 'rgba(255,230,150,0.9)';
-        ctx.beginPath(); ctx.arc(px + 8.2, py + 4, 1.2 * fl, 0, 7); ctx.fill();
+        const power = 0.25 + 0.75 * Math.min(1, tf / 24);
+        const rad = 9 * power * (1 + Math.sin(now / 130 + b.id) * 0.08) + 3;
+        const bg2 = ctx.createRadialGradient(px + 8, py + 4, 0.5, px + 8, py + 4, rad);
+        bg2.addColorStop(0, `rgba(255,210,120,${0.7 * power})`);
+        bg2.addColorStop(0.4, `rgba(240,140,50,${0.35 * power})`);
+        bg2.addColorStop(1, 'rgba(240,140,50,0)');
+        ctx.fillStyle = bg2;
+        ctx.beginPath(); ctx.arc(px + 8, py + 4, rad, 0, 7); ctx.fill();
+        ctx.fillStyle = 'rgba(255,190,90,0.95)';                  // the bowl's lip, lit from within
+        ctx.fillRect(px + 4, py + 5.6, 8.4, 0.8);
+        drawFlame(px + 8, py + 6.2, 5.2, Math.min(1, tf / 24), now, b.id * 1.7);
       } else {
         // cold and dark — a dead brazier is a promise broken
-        ctx.fillStyle = '#3a3a40';
-        ctx.beginPath(); ctx.arc(px + 8.2, py + 4.5, 1.8, 0, 7); ctx.fill();
-        ctx.fillStyle = 'rgba(120,120,130,0.5)';
-        ctx.fillRect(px + 7.4, py + 3.4, 1.6, 0.8);
+        ctx.fillStyle = '#4a4644'; ctx.fillRect(px + 4.6, py + 5.4, 6.8, 1);
+        ctx.strokeStyle = 'rgba(160,160,165,0.3)'; ctx.lineWidth = 0.6;
+        ctx.beginPath(); ctx.moveTo(px + 8, py + 5); ctx.quadraticCurveTo(px + 9.5 + Math.sin(now / 600) , py + 1, px + 8, py - 3); ctx.stroke();
       }
     } else {
       drawBuildingArt(b, now);
@@ -1628,6 +2226,7 @@ function draw() {
       if (!b.built) icon = '🔨';
       else if (b.halt) icon = '🚫';
       else if (b.type === 'farm' && b.phase === 'harvest') icon = '🌾';
+      else if (b.type === 'torch' && net && !net.reach.has(b.id)) icon = '⛓️';
       else if (slotsOf(b) && workplaceViable(b) && !G.villagers.some(v => v.job === b.id) && (b.maxCrew == null || b.maxCrew > 0)) icon = '❗';
       else if (GATHER_KINDS[b.type] && !workplaceViable(b)) icon = '💤';
       if (icon) {
@@ -1783,9 +2382,31 @@ function draw() {
     g.addColorStop(1, 'rgba(240,140,50,0)');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(px, py, rad, 0, 7); ctx.fill();
-    ctx.font = `${G.fire.lit ? Math.round(8 + G.hearth.level + 8 * (G.fire.fuel / FUEL_MAX)) : 8}px serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(G.fire.lit ? '🔥' : '🕳️', px, py - 2);
+    // a ring of hearthstones, the logs, and the fire itself — its height is the fuel gauge
+    const size = 7 + G.hearth.level * 0.45;
+    const nStones = Math.min(16, 8 + G.hearth.level), ringR = size * (0.78 + Math.min(0.5, (G.hearth.level - 1) * 0.06));
+    for (let i = 0; i < nStones; i++) {
+      const a = i / nStones * Math.PI * 2, sx = px + Math.cos(a) * ringR, sy = py + 2.5 + Math.sin(a) * ringR * 0.52;
+      ctx.fillStyle = '#3a3632';
+      ctx.beginPath(); ctx.ellipse(sx, sy, 1.8, 1.25, 0, 0, 7); ctx.fill();
+      if (G.fire.lit) {                                                // each stone's lip that faces the flame
+        ctx.fillStyle = `rgba(255,170,80,${0.25 + 0.3 * G.fire.fuel / FUEL_MAX})`;
+        ctx.beginPath(); ctx.ellipse(sx - Math.cos(a) * 0.6, sy - Math.sin(a) * 0.4, 1.1, 0.5, 0, 0, 7); ctx.fill();
+      }
+    }
+    drawLogs(px, py + 2, size, !G.fire.lit);
+    if (G.fire.lit) {
+      ctx.fillStyle = `rgba(255,120,40,${0.5 + 0.3 * Math.sin(now / 140)})`;   // the coal bed
+      ctx.beginPath(); ctx.ellipse(px, py + 2.4, size * 0.42, size * 0.16, 0, 0, 7); ctx.fill();
+      drawFlame(px, py + 2.4, size * (G.won ? 1.15 : 1), G.fire.fuel / FUEL_MAX, now, 0);
+    } else {
+      // cold: grey ash, and a single thread of smoke that will not commit to a direction
+      ctx.fillStyle = '#4a4644'; ctx.beginPath(); ctx.ellipse(px, py + 2.4, size * 0.4, size * 0.15, 0, 0, 7); ctx.fill();
+      ctx.strokeStyle = 'rgba(170,170,170,0.35)'; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(px, py + 1);
+      for (let k = 1; k <= 6; k++) ctx.lineTo(px + Math.sin(now / 700 + k) * 1.6, py + 1 - k * 2.4);
+      ctx.stroke();
+    }
   }
 
   if (pulse && now < pulse.until) {
@@ -1829,23 +2450,97 @@ function draw() {
 
   ctx.restore();
 
-  // darkness + warmth in screen space
-  const hx = (HX + 0.5) * TILE * cam.z + cam.x;
-  const hy = (HY + 0.5) * TILE * cam.z + cam.y;
-  const rr = (R + 0.5) * TILE * cam.z;
+  // darkness + warmth in screen space: one dark veil, and every flame — the Hearth
+  // or a brazier — burns the same soft hole through it and pools the same warmth
   const na = nightAlpha();
-  const flick = 1 + Math.sin(now / 300) * 0.008 + Math.sin(now / 97) * 0.005;
-  const sources = [{ x: hx, y: hy, r: rr * flick, power: G.fire.lit ? G.fire.fuel / FUEL_MAX : 0 }];
-  for (const t of TORCHES) {
-    if ((t.fuel || 0) <= 0 || t.ruined) continue;
-    sources.push({
-      x: (t.x + 0.5) * TILE * cam.z + cam.x,
-      y: (t.y + 0.5) * TILE * cam.z + cam.y,
-      r: (TORCH_R + 0.5) * TILE * cam.z,
-      power: clamp(t.fuel / 30, 0, 1),
-    });
+  const toScreen = (wx, wy) => [(wx + 0.5) * TILE * cam.z + cam.x, (wy + 0.5) * TILE * cam.z + cam.y];
+  const flickAt = ph => 1 + Math.sin(now / 300 + ph) * 0.008 + Math.sin(now / 97 + ph * 1.7) * 0.005;
+  const sources = [];
+  {
+    const [sx, sy] = toScreen(HX, HY);
+    sources.push({ x: sx, y: sy, r: (R + 0.5) * TILE * cam.z * flickAt(0), power: G.fire.lit ? G.fire.fuel / FUEL_MAX : 0 });
   }
-  drawLightSources(cw, ch, sources, na);
+  for (const t of TORCHES) {
+    const tr = torchAnim.get(t.id) || 0;
+    if (tr <= 0.05) continue;
+    const [sx, sy] = toScreen(t.x, t.y);
+    sources.push({ x: sx, y: sy, r: (tr + 0.5) * TILE * cam.z * flickAt(t.id), power: Math.min(1, (t.fuel || 0) / 24) });
+  }
+  // what lookouts and scouts see: a grey, partial seeing — no warmth in it
+  for (const [vx, vy, vr] of visSrcs) sources.push({ x: vx * TILE * cam.z + cam.x, y: vy * TILE * cam.z + cam.y, r: vr * TILE * cam.z, power: 0, vision: true });
+  // placing a brazier: show the circle it will light before it is raised
+  if (buildMode === 'torch' && !modalOpen) {
+    const [wx, wy] = toWorld(mouse.x, mouse.y);
+    const gx = Math.floor(wx), gy = Math.floor(wy);
+    if (gx >= 0 && gy >= 0 && gx < W && gy < H && placeInfo('torch', gx, gy).ok) {
+      const [sx, sy] = toScreen(gx, gy);
+      sources.push({ x: sx, y: sy, r: (TORCH_R + 0.5) * TILE * cam.z, power: 0, ghost: true });
+    }
+  }
+  // cull what is entirely off-screen, then let every flame clear the veil the same way
+  drawLightSources(cw, ch, sources.filter(s => s.x + s.r > 0 && s.y + s.r > 0 && s.x - s.r < cw && s.y - s.r < ch), na);
+  // a warned raid: red chevrons on the rim of the light, pointing in from where they will come
+  if (G.raid && G.raid.warned && !G.raid.spawned) {
+    const hx = (HX + 0.5) * TILE * cam.z + cam.x, hy = (HY + 0.5) * TILE * cam.z + cam.y;
+    const pulseA = 0.45 + 0.4 * Math.sin(now / 260);
+    const spread = G.raid.warned > 1 ? 0.35 : 0.6;               // the dog knows the side, not the spot
+    const sz = 7 * clamp(cam.z, 0.8, 2);
+    ctx.strokeStyle = `rgba(224,90,70,${pulseA * 0.5})`; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(hx, hy, (R + 0.6) * TILE * cam.z, G.raid.ang - spread, G.raid.ang + spread); ctx.stroke();
+    ctx.fillStyle = `rgba(240,100,80,${pulseA})`;
+    for (const off of [-spread * 0.6, 0, spread * 0.6]) {
+      const a = G.raid.ang + off;
+      for (const k of [0, 1]) {
+        const d = (R + 2.2 + k * 1.3 + ((now / 900) % 1) * -0.8) * TILE * cam.z;
+        const cx3 = hx + Math.cos(a) * d, cy3 = hy + Math.sin(a) * d;
+        ctx.save(); ctx.translate(cx3, cy3); ctx.rotate(a + Math.PI);      // point inward
+        ctx.beginPath(); ctx.moveTo(sz * 0.6, 0); ctx.lineTo(-sz * 0.4, -sz * 0.55); ctx.lineTo(-sz * 0.1, 0); ctx.lineTo(-sz * 0.4, sz * 0.55); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+  // mist, lit from beneath by the fire, drifting along the rim of the light
+  {
+    const hx = (HX + 0.5) * TILE * cam.z + cam.x, hy = (HY + 0.5) * TILE * cam.z + cam.y;
+    const mistA = (0.035 + 0.055 * na) * (G.fire.lit ? 1 : 1.6);
+    for (const m of MIST) {
+      const a = m.a + now / 1000 * m.v;
+      const d = (R + m.d) * TILE * cam.z;
+      const sz = m.s * TILE * cam.z;
+      const mx = hx + Math.cos(a) * d, my = hy + Math.sin(a) * d * 0.92;
+      if (mx + sz < 0 || my + sz < 0 || mx - sz > cw || my - sz > ch) continue;
+      ctx.globalAlpha = mistA * (0.55 + 0.45 * Math.sin(now / 3200 + m.p));
+      ctx.drawImage(mistSprite, mx - sz, my - sz * 0.6, sz * 2, sz * 1.2);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // eyes beyond the light: never the thing itself — only that it is looking
+  for (const m of G.monsters) {
+    if (isLit(Math.floor(m.x), Math.floor(m.y)) || (visSrcs.length && isScouted(m.x, m.y, visSrcs))) continue;
+    const dd = Math.hypot(m.x - HX, m.y - HY);
+    if (dd > R + 14) continue;
+    const ph = (now / 1000 + m.x * 1.7 + m.y) % 4.2;
+    if (ph < 0.12 || (ph > 2.1 && ph < 2.2)) continue;            // a blink
+    const ex = m.x * TILE * cam.z + cam.x, ey = m.y * TILE * cam.z + cam.y;
+    if (ex < -10 || ey < -10 || ex > cw + 10 || ey > ch + 10) continue;
+    const ea = clamp(1 - (dd - R) / 14, 0.15, 1) * (m.type === 'hulk' ? 0.85 : 0.6);
+    const sp = (m.type === 'hulk' ? 2.6 : 1.7) * clamp(cam.z, 0.8, 2.2);
+    ctx.fillStyle = `rgba(255,70,50,${ea * 0.25})`;
+    ctx.beginPath(); ctx.arc(ex - sp, ey, sp * 1.3, 0, 7); ctx.arc(ex + sp, ey, sp * 1.3, 0, 7); ctx.fill();
+    ctx.fillStyle = `rgba(255,${m.type === 'hulk' ? 60 : 110},70,${ea})`;
+    ctx.beginPath(); ctx.arc(ex - sp, ey, sp * 0.42, 0, 7); ctx.arc(ex + sp, ey, sp * 0.42, 0, 7); ctx.fill();
+  }
+  // the frame of an old print: soft corners, and a grain the eye stops noticing
+  {
+    const vg = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.45, cw / 2, ch / 2, Math.max(cw, ch) * 0.75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.35)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, cw, ch);
+    ctx.save();
+    ctx.translate((now * 0.37) % 96, (now * 0.53) % 96);
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = grainPattern; ctx.fillRect(-96, -96, cw + 192, ch + 192);
+    ctx.restore();
+  }
   if (flakes.length) {
     ctx.fillStyle = 'rgba(235,240,248,0.6)';
     for (const fl of flakes) ctx.fillRect(fl.x, fl.y, fl.s + 0.4, fl.s + 0.4);
@@ -1861,9 +2556,13 @@ function traderRows() {
     const g2 = TRADE_GOODS[r];
     html += `<div class="srow"><span>${RES_ICON[r]} ×${g2.unit}</span><span>` +
       `<button class="btn" data-trade="${r}" data-dir="sell" ${G.res[r] < g2.unit ? 'disabled' : ''}>Sell ${sellPrice(r)}🪙</button> ` +
-      `<button class="btn" data-trade="${r}" data-dir="buy" ${G.res.coin < buyPrice(r) ? 'disabled' : ''}>Buy ${buyPrice(r)}🪙</button></span></div>`;
+      `<button class="btn" data-trade="${r}" data-dir="buy" ${G.res.coin < buyPrice(r) || caps()[r] - G.res[r] < g2.unit || (r === 'ember' && G.trader.emberSold) ? 'disabled' : ''}>Buy ${buyPrice(r)}🪙</button></span></div>`;
   }
   html += `<div class="srow"><span>🎁 A stranger's charm</span><button class="btn" data-trade="charm" data-dir="buy" ${G.res.coin < Math.round(40 / tradeFair()) ? 'disabled' : ''}>Buy ${Math.round(40 / tradeFair())}🪙</button></div>`;
+  if (G.trader.pages) {
+    const pc = Math.round(22 / tradeFair());
+    html += `<div class="srow"><span>📜 A bundle of old paper</span><button class="btn" data-trade="pages" data-dir="buy" ${G.res.coin < pc ? 'disabled' : ''}>Buy ${pc}🪙</button></div>`;
+  }
   if (G.trader.relic) {
     const relic = RELICS.find(r => r.id === G.trader.relic);
     html += `<div class="srow"><span>🏺 ${relic ? relic.name : 'Oilcloth relic'}</span><button class="btn" data-trade="relic" data-dir="buy" ${G.res.coin < G.trader.relicPrice ? 'disabled' : ''}>Buy ${G.trader.relicPrice}🪙</button></div>`;
@@ -1888,8 +2587,10 @@ function pushToasts() {
     const e = G.log[i];
     if (!e) continue;
     const el = document.createElement('div');
-    el.className = 'toast ' + (e.cls === 'death' ? 'death' : e.cls === 'ember' ? 'ember' : '');
-    el.innerHTML = `<span class="tdate">${vagueDate(e.d)}</span><br>${e.msg.length > 110 ? e.msg.slice(0, 108) + '…' : e.msg}`;
+    el.className = 'toast ' + (['death', 'ember', 'frag', 'omen'].includes(e.cls) ? e.cls : '');
+    // a found page gets more room on the toast — it is the point
+    const lim = e.cls === 'frag' ? 220 : 110;
+    el.innerHTML = `<span class="tdate">${vagueDate(e.d)}</span><br>${e.msg.length > lim ? e.msg.slice(0, lim - 2) + '…' : e.msg}`;
     wrap.appendChild(el);
     while (wrap.children.length > 3) wrap.firstChild.remove();
     setTimeout(() => { el.classList.add('gone'); setTimeout(() => el.remove(), 650); }, 3600);
@@ -1902,6 +2603,7 @@ function frame(t) {
     if (G && !modalOpen && G.speed > 0) tick(dt / SEC_PER_DAY * G.speed);
     if (G) {
       lightAnim = lerp(lightAnim, effLight(), Math.min(1, dt * 1.6));
+      updateTorchAnim(dt);
       zoomTarget = clamp(zoomTarget, minZoom(), 4);
       if (Math.abs(cam.z - zoomTarget) > 0.0005) {
         const nz = lerp(cam.z, zoomTarget, Math.min(1, dt * 9));
@@ -1957,18 +2659,40 @@ $('chronbody').addEventListener('click', e => {
   const el = e.target.closest('.entry.loc');
   if (el && G) { focusCam(+el.dataset.x, +el.dataset.y); if (window.innerWidth < 700) $('chronpanel').classList.add('hidden'); }
 });
+$('villagehud').addEventListener('click', e => {
+  if (G && G.raid && e.target.closest('.raidrow')) { const [x, y] = raidEdge(); focusCam(x, y); }
+});
 $('bubble').addEventListener('click', e => {
   const tr = e.target.dataset && e.target.dataset.trade;
   if (tr && G) doTrade(tr, e.target.dataset.dir);
 });
+/* everything the screen must forget when a different world is swapped in */
+function resetViewState() {
+  choiceQueue = [];
+  for (const id of ['choicemodal', 'giftmodal']) hideModal(id);
+  buildMode = null; selected = null; uiMode = null;
+  chronTab = 'chron';
+  lastToastSeq = 0;
+  $('loglist').dataset.cache = '';
+  $('bubble').dataset.cache = '';
+  FX = [];
+  critters.length = 0; arrows.length = 0;
+  groundKey = '';                    // a different world needs its ground repainted
+}
+function afterLoad() {
+  resetViewState();
+  buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
+  snapTorchAnim();
+  // a choice left open when the page closed is offered again, not lost forever
+  if (G.hearth.level >= 4 && !G.form) chooseForm();
+  if (G.giftPending) showGiftModal();
+  uiDirty = true;
+}
 $('newgamebtn').onclick = () => { hideModal('settingsmodal'); showIntro(true); };
 $('continuebtn').onclick = () => {
   if (loadFrom('auto')) {
     hideModal('intromodal');
-    buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
-    chronTab = 'chron';
-    lastToastSeq = 0;
-    uiDirty = true;
+    afterLoad();
   }
 };
 $('newvillagebtn').onclick = () => {
@@ -1981,10 +2705,9 @@ $('randseedbtn').onclick = () => { $('seedinput').value = randomSeed(); };
 $('beginbtn').onclick = () => {
   const s = $('seedinput').value.trim() || randomSeed();
   hideModal('intromodal');
+  resetViewState();
   newGame(s);
   zoomTarget = cam.z;
-  chronTab = 'chron';
-  lastToastSeq = 0;
   $('chronpanel').classList.add('hidden');
   saveTo('auto');
 };
@@ -1994,8 +2717,7 @@ $('slotrows').addEventListener('click', e => {
   if (sv) { saveTo(sv); refreshSlots(); sfx('click'); }
   if (ld && loadFrom(ld)) {
     hideModal('settingsmodal');
-    buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
-    uiDirty = true; sfx('click');
+    afterLoad(); sfx('click');
   }
 });
 $('exportbtn').onclick = async () => {
@@ -2007,8 +2729,7 @@ $('importbtn').onclick = async () => {
     const raw = await navigator.clipboard.readText();
     if (deserialize(raw)) {
       hideModal('settingsmodal');
-      buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
-      uiDirty = true;
+      afterLoad();
       setStatus('Save loaded from clipboard.');
     } else setStatus('That did not look like a Hearthlight save.');
   } catch (e) { setStatus('Clipboard blocked by the browser.'); }
