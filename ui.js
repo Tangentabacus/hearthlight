@@ -148,7 +148,7 @@ function ambientUpdate(dt, now) {
     }
   }
   // the sounds of work, drifting over the village
-  if (closeness > 0.35 && Math.random() < dt * 0.8) {
+  if (!frozen && closeness > 0.35 && Math.random() < dt * 0.8) {
     const w = G.villagers.filter(v => v.state === 'work' && v.job != null);
     if (w.length) {
       const t = byId(choice(w).job)?.type;
@@ -891,7 +891,7 @@ function updateCritters(dt) {
 const chips = [];
 function updateParticles(dt) {
   updateCritters(dt);
-  const now = performance.now();
+  const now = animClock;
   // stone chips fly where picks are working
   if (G && chips.length < 14 && Math.random() < dt * 3) {
     for (const b of G.builds) {
@@ -1372,7 +1372,7 @@ function drawScene() {
 
   const R = lightAnim;
   const sB = seasonBlend();
-  const now = performance.now();
+  const now = animClock;
   const snowA = snowAmount();
   const winter = season() === 3;
   const grassC = grassNow();
@@ -1522,7 +1522,7 @@ function drawScene() {
     let lvl = levelAt(b.x + 0.5, b.y + 0.5);
     let s;
     const fA = Math.floor(now / 340 + b.id) % 2;
-    if (b.ruined) { s = buildingSprite('rubble', { f: Math.floor(now / 260 + b.id) % 3 }); if (G.day - b.ruinedAt < 3 && Math.random() < 0.02) smokes.push({ x: b.x + 0.3 + Math.random() * 0.4, y: b.y + 0.4, life: 0.8 }); }
+    if (b.ruined) { s = buildingSprite('rubble', { f: Math.floor(now / 260 + b.id) % 3 }); if (!frozen && G.day - b.ruinedAt < 3 && Math.random() < 0.02) smokes.push({ x: b.x + 0.3 + Math.random() * 0.4, y: b.y + 0.4, life: 0.8 }); }
     else if (!b.built) s = buildingSprite('scaffold', { phase: Math.min(2, Math.floor((b.progress || 0) / BUILDS[b.type].work * 3)) });
     else if (b.type === 'torch') {
       const tf = b.fuel || 0, power = tf <= 0 ? -1 : tf > 20 ? 2 : tf > 8 ? 1 : 0;
@@ -1678,8 +1678,9 @@ function drawScene() {
     }
   }
 
-  if (pulse && now < pulse.until) {
-    const t = 1 - (pulse.until - now) / 1600;
+  // the "show me" ring is the interface answering a click, so it keeps real time even when paused
+  if (pulse && performance.now() < pulse.until) {
+    const t = 1 - (pulse.until - performance.now()) / 1600;
     ctx.strokeStyle = `rgba(240,168,67,${0.8 * (1 - t)})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1846,6 +1847,9 @@ function traderRows() {
 
 /* ---------- frame loop & boot ---------- */
 let lastT = performance.now();
+/* the world's animation clock (ms): it advances only while the game runs, so pausing freezes
+   everything mid-motion — a step half-taken, a flame mid-flicker — and resuming carries on from there */
+let animClock = 0, frozen = false;
 let uiTimer = 0, saveTimer = 0;
 let lastToastSeq = 0;
 function pushToasts() {
@@ -1873,10 +1877,14 @@ function frame(t) {
   try {
     const dt = Math.min(0.1, (t - lastT) / 1000);
     lastT = t;
-    if (G && !modalOpen && G.speed > 0) tick(dt / SEC_PER_DAY * G.speed);
+    frozen = !!G && (modalOpen || G.speed === 0);
+    document.body.classList.toggle('frozen', frozen);
+    if (G && !frozen) { tick(dt / SEC_PER_DAY * G.speed); animClock += dt * 1000; }
     if (G) {
-      lightAnim = lerp(lightAnim, effLight(), Math.min(1, dt * 1.6));
-      updateTorchAnim(dt);
+      if (!frozen) {
+        lightAnim = lerp(lightAnim, effLight(), Math.min(1, dt * 1.6));
+        updateTorchAnim(dt);
+      }
       zoomTarget = clamp(zoomTarget, minZoom(), 4);
       if (!touches.size) zoomTarget = snapZoom(zoomTarget);    // a pinch zooms freely; at rest, the zoom settles crisp
       if (Math.abs(cam.z - zoomTarget) > 0.0005) {
@@ -1888,7 +1896,7 @@ function frame(t) {
         cam.y = ay - (ay - cam.y) * real;
         cam.z = nz;
       }
-      updateParticles(dt);
+      if (!frozen) updateParticles(dt);
       ambientUpdate(dt, t);
       pushToasts();
       if (statusTimer > 0) { statusTimer -= dt; if (statusTimer <= 0) $('statusbar').textContent = ''; }
