@@ -1194,6 +1194,8 @@ function onDeplete(ti) {
     log('The derrick gives up its last warmth. The iron stays, cold now, like everything the old world left.', '', [ti % W, Math.floor(ti / W)]);
   } else if (t.t === 'ruin') {
     t.t = 'grass'; t.amt = 0;
+    // the ones who came before left more than ruins
+    if (Math.random() < 0.35) grantRelic([ti % W, Math.floor(ti / W)]);
   } else if (t.t === 'ancient') {
     t.t = 'grass'; t.amt = 0;
     log('An ancient tree falls — its heartwood holds embers.', '', [ti % W, Math.floor(ti / W)]);
@@ -1428,7 +1430,7 @@ function updateFire(dtDays) {
     }
     if (F.fuel < 30) discover('fire-low');
     if (F.fuel <= 0) {
-      F.fuel = 0; F.lit = false; F.outSince = G.day;
+      F.fuel = 0; F.lit = false; F.outSince = G.day; F.lastToll = null;   // the first cold death waits a full day
       log('🕯️ The fire is dead. The room is freezing.', 'death', [HX, HY]);
       discover('fire-out');
       sfx('bell');
@@ -1614,7 +1616,12 @@ function updateMonsters(dtDays) {
     m.x = clamp(nx, 1, W - 2); m.y = clamp(ny, 1, H - 2);
     if (m.fleeing) {
       discover('whyfire');
-      if (Math.hypot(m.x - HX, m.y - HY) > effLight() + 10) { m.dead = true; dropLoot(m); }
+      if (Math.hypot(m.x - HX, m.y - HY) > effLight() + 10) {
+        // it made the deep dark: whatever it carried is gone for good
+        if (m.loot) log(`The thief reaches the deep dark. That ${m.loot.kind} is gone.`, 'death', [Math.floor(m.x), Math.floor(m.y)]);
+        m.loot = null;
+        m.dead = true;
+      }
       continue;
     }
     // do harm
@@ -1867,6 +1874,7 @@ function doTrade(res, dir) {
     if (res === 'ember' && G.trader.emberSold) return;           // he carries only the one
     const cost = buyPrice(res);
     if (G.res.coin < cost) return;
+    if (caps()[res] - G.res[res] < g.unit) { setStatus(`No room in the stores for more ${res}.`); return; }
     G.res.coin -= cost;
     addRes(res, g.unit);
     if (res === 'ember') { G.trader.emberSold = true; G.embersBought = (G.embersBought || 0) + 1; }
@@ -1947,7 +1955,7 @@ function visitorEvent() {
       v.apt.watch = 1.5;
       log(`⚔️ A scarred traveller with a wolf-fang necklace asks to stay. ${v.name} ${v.family} fights like ten.`, 'disc', [Math.floor(v.x), Math.floor(v.y)]);
     } else if (kind === 'gardener') {
-      const v = spawnVillager({ age: 6 + Math.random() * 6, trait: 'gardener' });
+      const v = spawnVillager({ age: 6 + Math.random() * 6, trait: 'gardener', sex: 'f' });
       log(`🌱 A quiet woman who coaxes food from bare dirt settles in. ${v.name} ${v.family} feeds herself and more, wherever she stands.`, 'disc', [Math.floor(v.x), Math.floor(v.y)]);
     } else {
       const v = spawnVillager();
@@ -2129,6 +2137,13 @@ function onNewSeason(s, dayIndex) {
     discover('ice');
     for (const b of G.builds) {
       if (b.type !== 'farm') continue;
+      if (has('frostgrain') && b.phase === 'grow' && b.growth > 0) {
+        // the crop stands through the frost: bring in whatever it has become
+        b.crop = 150 * Math.min(b.growth, 1) * prodMult('farm');
+        b.phase = 'harvest';
+        log('Frost whitens the field, but the frostgrain stands. Bring it in.', '', [b.x, b.y]);
+        continue;
+      }
       if ((b.phase === 'grow' || (b.phase === 'harvest' && b.crop > 4)) && !has('frostgrain')) {
         log('Frost took the field overnight.', '', [b.x, b.y]);
         b.crop = 0;
@@ -2433,7 +2448,8 @@ function upgradeBuilding(b) {
 function demolish(b) {
   for (const v of G.villagers) if (v.job === b.id) { v.job = null; v.equipped = false; }
   // a half-raised scaffold gives nearly everything back
-  const refund = b.built ? 0.5 : 0.9;
+  // rubble gives nothing back — it is already ash
+  const refund = b.ruined ? 0 : b.built ? 0.5 : 0.9;
   for (const [k, v] of Object.entries(costOf(b.type))) addRes(k, Math.floor(v * refund));
   G.builds = G.builds.filter(x => x.id !== b.id);
   rebuildOcc();
@@ -2559,6 +2575,7 @@ function deserialize(raw) {
   G.flow = G.flow || {}; G.flowPrev = G.flowPrev || {};
   G.seen = G.seen || { stone: G.res.stone > 0, ember: G.res.ember > 0 || G.hearth.level > 1, coin: G.res.coin > 0 };
   if (G.flags.electionOpen) G.flags.electionOpen = false;
+  if (!G.wear || G.wear.length !== W * H) G.wear = new Array(W * H).fill(0);
   // older saves predate fuel, hit points and monster breeds
   for (const b of G.builds) {
     if (b.built && b.hp == null) b.hp = B_HP;

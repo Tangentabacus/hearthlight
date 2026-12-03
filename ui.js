@@ -151,6 +151,7 @@ function setStatus(s) { $('statusbar').textContent = s || ''; statusTimer = 4; }
 
 function showGiftModal() {
   discover('first-gift');
+  G.giftPending = true;          // survives a reload: an owed gift is never lost
   const pool = PERKS.filter(p => !G.perks.includes(p.id));
   const picks = [];
   while (picks.length < 3 && pool.length)
@@ -165,6 +166,7 @@ function showGiftModal() {
     el.onclick = () => {
       if (p.instant) { addRes('food', 30); addRes('wood', 30); }
       else G.perks.push(p.id);
+      G.giftPending = false;
       log(`Gift chosen: ${p.name}.`);
       hideModal('giftmodal');
       sfx('chime');
@@ -174,7 +176,11 @@ function showGiftModal() {
   }
   showModal('giftmodal');
 }
+/* only one choice can be on the table at a time — the rest wait their turn
+   (an election and a visitor on the same morning must not erase each other) */
+let choiceQueue = [];
 function showChoice(title, text, options) {
+  if (!$('choicemodal').classList.contains('hidden')) { choiceQueue.push([title, text, options]); return; }
   $('choicetitle').textContent = title;
   $('choicetext').textContent = text;
   const wrap = $('choicecards');
@@ -183,7 +189,10 @@ function showChoice(title, text, options) {
     const el = document.createElement('div');
     el.className = 'card';
     el.innerHTML = `<div class="cn">${o.n}</div><div class="cd">${o.d || ''}</div>`;
-    el.onclick = () => { hideModal('choicemodal'); o.fn(); uiDirty = true; };
+    el.onclick = () => {
+      hideModal('choicemodal'); o.fn(); uiDirty = true;
+      if (choiceQueue.length && $('choicemodal').classList.contains('hidden')) showChoice(...choiceQueue.shift());
+    };
     wrap.appendChild(el);
   }
   showModal('choicemodal');
@@ -191,7 +200,7 @@ function showChoice(title, text, options) {
 function showVictory() {
   const deaths = G.log.filter(e => e.cls === 'death').length;
   showChoice('🌅 THE ETERNAL FLAME',
-    `Year ${yearNum()}. ${pop()} souls. ${G.relics.length} relics bought from the trader, ${G.lore.length} truths learned, ${deaths} dark nights survived. The fire your six travellers lit will never go out. The chronicle is complete — and the village goes on.`,
+    `Year ${yearNum()}. ${pop()} souls. ${G.relics.length} relics recovered, ${G.lore.length} truths learned, ${deaths} losses endured. The fire your six travellers lit will never go out. The chronicle is complete — and the village goes on.`,
     [{ n: 'Keep playing', d: 'There is always another spring.', fn() {} }]);
 }
 
@@ -1815,7 +1824,7 @@ function traderRows() {
     const g2 = TRADE_GOODS[r];
     html += `<div class="srow"><span>${RES_ICON[r]} ×${g2.unit}</span><span>` +
       `<button class="btn" data-trade="${r}" data-dir="sell" ${G.res[r] < g2.unit ? 'disabled' : ''}>Sell ${sellPrice(r)}🪙</button> ` +
-      `<button class="btn" data-trade="${r}" data-dir="buy" ${G.res.coin < buyPrice(r) ? 'disabled' : ''}>Buy ${buyPrice(r)}🪙</button></span></div>`;
+      `<button class="btn" data-trade="${r}" data-dir="buy" ${G.res.coin < buyPrice(r) || caps()[r] - G.res[r] < g2.unit || (r === 'ember' && G.trader.emberSold) ? 'disabled' : ''}>Buy ${buyPrice(r)}🪙</button></span></div>`;
   }
   html += `<div class="srow"><span>🎁 A stranger's charm</span><button class="btn" data-trade="charm" data-dir="buy" ${G.res.coin < Math.round(40 / tradeFair()) ? 'disabled' : ''}>Buy ${Math.round(40 / tradeFair())}🪙</button></div>`;
   if (G.trader.relic) {
@@ -1915,14 +1924,31 @@ $('bubble').addEventListener('click', e => {
   const tr = e.target.dataset && e.target.dataset.trade;
   if (tr && G) doTrade(tr, e.target.dataset.dir);
 });
+/* everything the screen must forget when a different world is swapped in */
+function resetViewState() {
+  choiceQueue = [];
+  for (const id of ['choicemodal', 'giftmodal']) hideModal(id);
+  buildMode = null; selected = null; uiMode = null;
+  chronTab = 'chron';
+  lastToastSeq = 0;
+  $('loglist').dataset.cache = '';
+  $('bubble').dataset.cache = '';
+  FX = [];
+  critters.length = 0; arrows.length = 0;
+}
+function afterLoad() {
+  resetViewState();
+  buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
+  // a choice left open when the page closed is offered again, not lost forever
+  if (G.hearth.level >= 4 && !G.form) chooseForm();
+  if (G.giftPending) showGiftModal();
+  uiDirty = true;
+}
 $('newgamebtn').onclick = () => { hideModal('settingsmodal'); showIntro(true); };
 $('continuebtn').onclick = () => {
   if (loadFrom('auto')) {
     hideModal('intromodal');
-    buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
-    chronTab = 'chron';
-    lastToastSeq = 0;
-    uiDirty = true;
+    afterLoad();
   }
 };
 $('newvillagebtn').onclick = () => {
@@ -1935,10 +1961,9 @@ $('randseedbtn').onclick = () => { $('seedinput').value = randomSeed(); };
 $('beginbtn').onclick = () => {
   const s = $('seedinput').value.trim() || randomSeed();
   hideModal('intromodal');
+  resetViewState();
   newGame(s);
   zoomTarget = cam.z;
-  chronTab = 'chron';
-  lastToastSeq = 0;
   $('chronpanel').classList.add('hidden');
   saveTo('auto');
 };
@@ -1948,8 +1973,7 @@ $('slotrows').addEventListener('click', e => {
   if (sv) { saveTo(sv); refreshSlots(); sfx('click'); }
   if (ld && loadFrom(ld)) {
     hideModal('settingsmodal');
-    buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
-    uiDirty = true; sfx('click');
+    afterLoad(); sfx('click');
   }
 });
 $('exportbtn').onclick = async () => {
@@ -1961,8 +1985,7 @@ $('importbtn').onclick = async () => {
     const raw = await navigator.clipboard.readText();
     if (deserialize(raw)) {
       hideModal('settingsmodal');
-      buildBuildMenu(); centerCam(false); lightAnim = effLight(); zoomTarget = cam.z;
-      uiDirty = true;
+      afterLoad();
       setStatus('Save loaded from clipboard.');
     } else setStatus('That did not look like a Hearthlight save.');
   } catch (e) { setStatus('Clipboard blocked by the browser.'); }
