@@ -731,6 +731,9 @@ function heapPop(h) {
   }
   return top;
 }
+/* eight ways to step: a diagonal costs √2, and may not squeeze between two blocked corners */
+const STEPS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+const octile = (dx, dy) => { dx = Math.abs(dx); dy = Math.abs(dy); return Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy); };
 function findPath(sx, sy, tx, ty, opt) {
   opt = opt || {};
   sx = clamp(Math.floor(sx), 0, W - 1); sy = clamp(Math.floor(sy), 0, H - 1);
@@ -738,33 +741,69 @@ function findPath(sx, sy, tx, ty, opt) {
   if (sx === tx && sy === ty) return [];
   const destI = idx(tx, ty);
   const open = [], g = new Map(), came = new Map();
-  heapPush(open, { i: idx(sx, sy), g: 0, f: Math.abs(tx - sx) + Math.abs(ty - sy) });
+  heapPush(open, { i: idx(sx, sy), g: 0, f: octile(tx - sx, ty - sy) });
   g.set(idx(sx, sy), 0);
   let exp = 0;
-  while (open.length && exp++ < 3200) {
+  while (open.length && exp++ < 3600) {
     const cur = heapPop(open);
     if (cur.i === destI) {
       const path = [];
       let i = destI;
       while (i !== idx(sx, sy)) { path.push([i % W, Math.floor(i / W)]); i = came.get(i); }
       path.reverse();
-      return path;
+      return smoothPath(sx, sy, path, opt, destI);
     }
     if (cur.g > (g.get(cur.i) ?? Infinity)) continue;
     const cx = cur.i % W, cy = Math.floor(cur.i / W);
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = cx + dx, ny = cy + dy, ni = idx(nx, ny);
-      const isDest = ni === destI;
+    for (const [dx, dy, k] of STEPS) {
+      const nx = cx + dx, ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const ni = idx(nx, ny), isDest = ni === destI;
       if (!isDest && !walkableTile(nx, ny, opt)) continue;
-      const ng = cur.g + (isDest ? 1 : moveCost(nx, ny));
+      // no slipping diagonally between two things that block the way
+      if (dx && dy && (!walkableTile(cx + dx, cy, opt) || !walkableTile(cx, cy + dy, opt))) continue;
+      const ng = cur.g + (isDest ? 1 : moveCost(nx, ny)) * k;
       if (ng < (g.get(ni) ?? Infinity)) {
         g.set(ni, ng); came.set(ni, cur.i);
-        heapPush(open, { i: ni, g: ng, f: ng + Math.abs(tx - nx) + Math.abs(ty - ny) });
+        heapPush(open, { i: ni, g: ng, f: ng + octile(tx - nx, ty - ny) });
       }
     }
   }
   return null;
+}
+/* can someone walk straight from a to b (tile centres) over ground no harder than maxCost? */
+function lineClear(ax, ay, bx, by, maxCost, opt, destI) {
+  const n = Math.ceil(Math.hypot(bx - ax, by - ay) * 5);
+  let last = -1;
+  for (let k = 1; k < n; k++) {
+    const x = Math.floor(ax + 0.5 + (bx - ax) * k / n), y = Math.floor(ay + 0.5 + (by - ay) * k / n);
+    const i = idx(x, y);
+    if (i === last || i === destI) continue;
+    last = i;
+    if (!walkableTile(x, y, opt) || moveCost(x, y) > maxCost + 0.05) return false;
+  }
+  return true;
+}
+/* string-pulling: from each corner, reach as far ahead as a straight walk allows without leaving
+   the kind of ground the route chose — so trails run at their true angle, not in stairsteps.
+   Segments stay short, so long walks keep a gentle wander instead of ruling a straight line. */
+const SMOOTH_REACH = 7;
+function smoothPath(sx, sy, path, opt, destI) {
+  if (path.length < 3) return path;
+  const pts = [[sx, sy], ...path];
+  const out = [];
+  let i = 0;
+  while (i < pts.length - 1) {
+    let j = i + 1, maxC = moveCost(pts[j][0], pts[j][1]);
+    while (j + 1 < pts.length && j + 1 - i <= SMOOTH_REACH) {
+      const c = Math.max(maxC, idx(pts[j + 1][0], pts[j + 1][1]) === destI ? 0 : moveCost(pts[j + 1][0], pts[j + 1][1]));
+      if (!lineClear(pts[i][0], pts[i][1], pts[j + 1][0], pts[j + 1][1], c, opt, destI)) break;
+      j++; maxC = c;
+    }
+    out.push(pts[j]);
+    i = j;
+  }
+  return out;
 }
 
 /* ---------- villagers ---------- */
@@ -1022,21 +1061,22 @@ function follow(v, dtDays, speed, wearOn) {
     const ddx = tx - v.x, ddy = ty - v.y;
     const dd = Math.hypot(ddx, ddy);
     if (dd < 0.08) {
-      if (v.path && v.pi < v.path.length) {
-        const wi = idx(v.path[v.pi][0], v.path[v.pi][1]);
-        // only purposeful trips wear paths — and never on water or ice
-        if (wearOn && G.tiles[wi].t !== 'water') {
-          G.wear[wi] = Math.min(50, G.wear[wi] + 1.0);
-          if (G.wear[wi] >= 12) discover('paths');
-        }
-        v.pi++;
-        continue;
-      }
+      if (v.path && v.pi < v.path.length) { v.pi++; continue; }
       return true;
     }
     const step = Math.min(dd, budget);
     v.x += ddx / dd * step; v.y += ddy / dd * step;
     budget -= step;
+    // feet wear the ground they actually cross: each tile once per crossing, so trails follow
+    // the true line people walk. Only purposeful trips wear paths — and never water or ice.
+    const wi = idx(clamp(Math.floor(v.x), 0, W - 1), clamp(Math.floor(v.y), 0, H - 1));
+    if (wi !== v.wearTi) {
+      v.wearTi = wi;
+      if (wearOn && G.tiles[wi].t !== 'water') {
+        G.wear[wi] = Math.min(50, G.wear[wi] + 1.0);
+        if (G.wear[wi] >= 12) discover('paths');
+      }
+    }
     if (step >= dd) continue;
     break;
   }
