@@ -186,6 +186,7 @@ const LORE = {
   'thread_registry': { t: 'The Search Is Hollow', x: 'There is no one at the desks. There has not been for years. The search runs on because nothing is left that can stop it — and a search with no one behind it can be outthought. Raids come smaller now: the village knows how the grid is walked.' },
   'thread_eyes':  { t: 'Noise and Pain',      x: 'They see by ordered light, and fire is noise, and noise is pain. Knowing it, your people build their fires ragged and loud on purpose. The light bites the watchers harder now.' },
   'notice':       { t: 'Being Noticed',       x: 'Every light is a report. A wider fire, a lit brazier, another roof, another mouth, a chimney smoking at noon: the watchers see it, and the Registry writes it down — and a file, once open, closes slowly. The more they have written, the more often they come, the more come, and the worse the things they send. You can grow bright and fast and draw the dark, or small and quiet and slow. The ledger keeps the count.' },
+  'chart':        { t: 'The Chart',           x: 'Someone began keeping a map: charcoal on a scraped hide, every patch of ground the light or a lookout has ever touched. The Registry keeps maps too. The difference is that this one belongs to the people on it.' },
   'thread_fire':  { t: 'The Keepers\' Knowledge', x: 'Embers are seeds. Your fire is the newest of a very old line — and it knows it. The Hearth asks one ember less each time it grows.' },
 };
 
@@ -267,6 +268,7 @@ OFFS.sort((a, b) => a[2] - b[2]);
 
 /* ---------- state ---------- */
 let G = null;
+let CHART = new Uint8Array(96 * 96);   // 1 where the village has ever seen the ground (saved as a string in G.chart)
 let nextId = 1;
 let buildMode = null;
 let selected = null;       // {kind:'build'|'vill', id}
@@ -907,6 +909,41 @@ function leaveOne(reason) {
   G.homesDirty = true;
   lastFewCheck();
 }
+/* ---------- the chart: everything the village has ever seen ----------
+   The fire's light, a burning brazier's circle, a lookout's or a scout's sight: whatever they
+   touch is remembered, for good. The chart is what expeditions will one day fill in. */
+const CHART_MILESTONES = [
+  [0.1, 'The chart grows: a tenth of the wood has been seen, and written down by our own hand.'],
+  [0.25, 'A quarter of the wood is on the chart now. The children have started naming the places on it.'],
+  [0.5, 'Half the wood is charted. It is not a wilderness any more. It is a country — ours.'],
+  [0.75, 'Three quarters of the wood is on the chart. The blank edges look less like the end of the world and more like an invitation.'],
+];
+function chartMark(cx, cy, r) {
+  for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(H - 1, Math.ceil(cy + r)); y++)
+    for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(W - 1, Math.ceil(cx + r)); x++)
+      if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r * r) CHART[y * W + x] = 1;
+}
+function chartReveal() {
+  if (G.fire.lit) chartMark(HX + 0.5, HY + 0.5, effLight() + 0.5);
+  for (const t of TORCHES) if ((t.fuel || 0) > 0 && !t.ruined) chartMark(t.x + 0.5, t.y + 0.5, TORCH_R);
+  for (const [x, y, r] of visionSources()) chartMark(x, y, r);
+  // the milestones of a growing map
+  let n = 0;
+  for (let i = 0; i < CHART.length; i++) n += CHART[i];
+  G.charted = n / CHART.length;
+  G.chartStep = G.chartStep || 0;
+  while (G.chartStep < CHART_MILESTONES.length && G.charted >= CHART_MILESTONES[G.chartStep][0]) {
+    discover('chart', [HX, HY]);
+    log(`🗺️ ${CHART_MILESTONES[G.chartStep][1]}`, 'disc', [HX, HY]);
+    G.chartStep++;
+  }
+}
+const chartToString = () => { let s = ''; for (let i = 0; i < CHART.length; i++) s += CHART[i] ? '1' : '0'; return s; };
+function chartFromString(str) {
+  CHART = new Uint8Array(W * H);
+  if (typeof str === 'string' && str.length === W * H) for (let i = 0; i < str.length; i++) CHART[i] = str.charCodeAt(i) === 49 ? 1 : 0;
+}
+
 /* ---------- the end: a village can die ----------
    Two ways: the last soul is gone (extinct), or the fire is out and the dark stands in the cold
    ring of hearthstones long enough to make it its own (overrun). Fair warning comes first. */
@@ -3016,6 +3053,8 @@ function tick(dtDays) {
       }
     }
   }
+  G.chartT = (G.chartT || 0) + dtDays;
+  if (G.chartT >= 0.2) { G.chartT = 0; chartReveal(); }
   updateRaid();
   updateMonsters(dtDays);
   updateTrader(dtDays);
@@ -3083,6 +3122,7 @@ function newGame(seedStr) {
     wear: new Array(W * H).fill(0),
   };
   rebuildOcc();
+  CHART = new Uint8Array(W * H);
   // three pairs — six of you — out the service gate before dawn, off the registry
   const fams = [];
   while (fams.length < 3) { const s = choice(SURNAMES); if (!fams.includes(s)) fams.push(s); }
@@ -3097,13 +3137,14 @@ function newGame(seedStr) {
   discover('theflight');
   discover('fire-hunger');
   assignHomes(); assignJobs();
+  chartReveal();
   buildMode = null; selected = null; uiMode = null;
   centerCam(true);
   buildBuildMenu();
   uiDirty = true;
 }
 function serialize() {
-  return JSON.stringify({ v: 3, nextId, G: { ...G, wear: G.wear.map(w => Math.round(w * 10) / 10) } });
+  return JSON.stringify({ v: 3, nextId, G: { ...G, wear: G.wear.map(w => Math.round(w * 10) / 10), chart: chartToString() } });
 }
 function deserialize(raw) {
   let data;
@@ -3134,6 +3175,7 @@ function deserialize(raw) {
       if (!v.past) v.past = v.age < ADULT_AGE + 1 ? BORN_FREE : choice(PASTS).t;     // older saves: give them a before
     }
     G.frags = G.frags || [];
+    chartFromString(G.chart); delete G.chart;               // the chart lives in CHART while playing
     // older saves predate fuel, hit points and monster breeds
     for (const b of G.builds) {
       if (b.built && b.hp == null) b.hp = B_HP;
@@ -3146,6 +3188,7 @@ function deserialize(raw) {
       if (m.cd == null) m.cd = 0;
     }
     rebuildOcc();
+    chartReveal();
     buildMode = null; selected = null; uiMode = null;
     return true;
   } catch (e) {

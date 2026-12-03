@@ -222,6 +222,133 @@ function showVictory() {
     [{ n: 'Keep playing', d: 'There is always another spring.', fn() {} }]);
 }
 
+/* ---------- the chart: a hide map in charcoal and ochre ----------
+   Drawn in the same pixel language as the world: five pixels to a tile, little inked glyphs for
+   trees and stones and ruins, a sepia line where the known ends. Blank parchment beyond it. */
+const CHART_S = 4, CHART_M = 10, CHART_N = 96 * CHART_S + CHART_M * 2;
+const chartBase = document.createElement('canvas');
+function paintChartPixels() {
+  const N = CHART_N, S = CHART_S, M = CHART_M;
+  chartBase.width = chartBase.height = N;
+  const g = chartBase.getContext('2d'), img = g.createImageData(N, N), d = img.data;
+  const put = (x, y, c) => { if (x < 0 || y < 0 || x >= N || y >= N) return; const i = (y * N + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; };
+  // parchment, mottled, and scorched darker toward its edges
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const edge = Math.min(x, y, N - 1 - x, N - 1 - y);
+    const burn = edge < 3 ? 0.55 : edge < 9 ? 0.8 + edge * 0.02 : 1;
+    const v = vnoise(x * 0.06, y * 0.06) * 0.6 + vnoise(x * 0.4, y * 0.4) * 0.4;
+    const k = (0.9 + v * 0.14 + (bayer(x, y) - 0.5) * 0.04) * burn;
+    put(x, y, [214 * k, 198 * k, 156 * k]);
+  }
+  const P = {
+    meadow: [[196, 188, 140], [184, 176, 128]], forest: [182, 172, 126], canopy: [[86, 104, 62], [70, 88, 52]], trunk: [92, 72, 48],
+    ancient: [64, 118, 106], water: [[150, 168, 166], [132, 152, 152]], wave: [108, 130, 134], stone: [[172, 164, 144], [118, 112, 98]],
+    road: [128, 118, 100], ruin: [86, 70, 54], mark: [128, 48, 36], berry: [164, 58, 58], edge: [108, 84, 56],
+    trail: [146, 114, 76], build: [66, 50, 34], roof: [120, 70, 50], ember: [226, 150, 60], fire: [[236, 110, 40], [250, 200, 90]],
+  };
+  const known = (x, y) => x >= 0 && y >= 0 && x < W && y < H && CHART[y * W + x];
+  for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) {
+    if (!CHART[ty * W + tx]) continue;
+    const t = tile(tx, ty), h = tHash(tx, ty), ox = M + tx * S, oy = M + ty * S;
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const X = ox + i, Y = oy + j, alt = pxh(X, Y) < 0.18 ? 1 : 0;
+      let c;
+      switch (t.t) {
+        case 'water': c = P.water[(Y + (h & 3)) % 4 === 0 ? 1 : 0]; if ((X * 2 + Y * 3 + h) % 9 === 0) c = P.wave; break;
+        case 'tree': case 'ancient': c = P.forest; break;
+        case 'stone': c = P.stone[alt]; break;
+        case 'road': c = P.road; break;
+        default: c = P.meadow[alt];
+      }
+      put(X, Y, c);
+    }
+    const cx = ox + 2, cy = oy + 2;
+    if (t.t === 'tree' || t.t === 'ancient') {                  // a little inked tree
+      const can = t.t === 'ancient' ? P.ancient : P.canopy[h % 2];
+      put(cx, cy - 1, can); put(cx - 1, cy, can); put(cx, cy, can); put(cx + 1, cy, can); put(cx, cy + 1, P.trunk);
+      if (t.t === 'ancient') put(cx, cy - 2, can);
+    } else if (t.t === 'stone') { put(cx - 1, cy, P.stone[1]); put(cx + 1, cy + 1, P.stone[1]); put(cx, cy - 1, P.stone[1]); }
+    else if (t.t === 'berry') { put(cx, cy, P.berry); put(cx + 1, cy + 1, P.berry); }
+    else if (t.t === 'ruin') { put(cx - 1, cy - 1, P.ruin); put(cx, cy - 1, P.ruin); put(cx + 1, cy - 1, P.ruin); put(cx - 1, cy, P.ruin); put(cx + 1, cy, P.ruin); put(cx - 1, cy + 1, P.ruin); put(cx + 1, cy + 1, P.ruin); }
+    else if (LANDMARK_TILES.has(t.t)) { for (const [dx, dy] of [[0, -2], [-1, -1], [1, -1], [-2, 0], [2, 0], [0, 0], [-1, 1], [1, 1], [0, 2]]) put(cx + dx, cy + dy, P.mark); }
+    // the road the village has worn
+    if (G.wear[ty * W + tx] >= 7 && !LANDMARK_TILES.has(t.t)) { put(cx, cy, P.trail); if ((tx + ty) % 2) put(cx + 1, cy, P.trail); }
+    // the edge of what is known, inked where it meets the blank
+    for (const [dx, dy, ex, ey, len, vert] of [[0, -1, 0, 0, S, 0], [0, 1, 0, S - 1, S, 0], [-1, 0, 0, 0, S, 1], [1, 0, S - 1, 0, S, 1]]) {
+      if (known(tx + dx, ty + dy)) continue;
+      for (let k = 0; k < len; k++) if (pxh(ox + k, oy + k + dx) < 0.85) put(ox + ex + (vert ? 0 : k), oy + ey + (vert ? k : 0), P.edge);
+    }
+  }
+  // what the village has built
+  for (const b of G.builds) {
+    if (b.ruined || !CHART[b.y * W + b.x]) continue;
+    const cx = M + b.x * S + 2, cy = M + b.y * S + 2;
+    if (b.type === 'torch') { put(cx, cy, (b.fuel || 0) > 0 ? P.ember : P.build); put(cx, cy - 1, (b.fuel || 0) > 0 ? P.ember : P.build); continue; }
+    if (b.type === 'farm') { for (let k = -2; k <= 2; k++) { put(cx + k, cy - 1, P.trail); put(cx + k, cy + 1, P.trail); } continue; }
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) put(cx + i, cy + j, j === -1 ? P.roof : P.build);
+  }
+  // the hearth, and how far its light reaches now
+  const hx = M + HX * S + 2, hy = M + HY * S + 2;
+  if (G.fire.lit) {
+    const R = effLight() * S;
+    for (let a = 0; a < Math.PI * 2; a += 0.5 / R) if (Math.floor(a * R / 3) % 2 === 0) put(Math.round(hx + Math.cos(a) * R), Math.round(hy + Math.sin(a) * R), P.ember);
+    for (const [dx, dy, c] of [[0, -2, 1], [-1, -1, 0], [0, -1, 1], [1, -1, 0], [-1, 0, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0]]) put(hx + dx, hy + dy, P.fire[c]);
+  } else for (const [dx, dy] of [[-1, 0], [0, 0], [1, 0], [0, 1]]) put(hx + dx, hy + dy, P.build);
+  // a warned raid: red marks on the edge it will come from
+  if (G.raid && G.raid.warned && !G.raid.spawned) {
+    const r = (effLight() + 3) * S;
+    for (let k = -3; k <= 3; k++) {
+      const a = G.raid.ang + k * 0.06, x = Math.round(hx + Math.cos(a) * r), y = Math.round(hy + Math.sin(a) * r);
+      put(x, y, [170, 40, 30]); put(x + 1, y, [170, 40, 30]); put(x, y + 1, [170, 40, 30]);
+    }
+  }
+  g.putImageData(img, 0, 0);
+}
+function drawChart() {
+  paintChartPixels();
+  const cv = $('chartcanvas');
+  // as large as the dialog allows; drawn at a whole number of pixels per chart pixel, then fitted
+  const fit = Math.max(240, Math.min(cv.parentElement.clientWidth - 4, window.innerHeight - 235));
+  const k = Math.max(1, Math.round(fit * dpr / CHART_N));
+  cv.width = cv.height = CHART_N * k;
+  cv.style.width = cv.style.height = fit + 'px';
+  const g = cv.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.drawImage(chartBase, 0, 0, CHART_N * k, CHART_N * k);
+  // labels: the places the village has named, in a careful hand
+  const at = (tx, ty) => [(CHART_M + tx * CHART_S + 2.5) * k, (CHART_M + ty * CHART_S + 2.5) * k];
+  g.font = `italic ${Math.max(10, Math.round(3.2 * k))}px Georgia, 'Times New Roman', serif`;
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  const label = (text, tx, ty, dy) => {
+    const [x, y] = at(tx, ty);
+    g.lineWidth = Math.max(2, k * 0.8); g.strokeStyle = 'rgba(214,198,156,0.85)'; g.strokeText(text, x, y + dy * k);
+    g.fillStyle = '#4a3420'; g.fillText(text, x, y + dy * k);
+  };
+  label('the Hearth', HX, HY, 4);
+  for (const [tt, loreId] of LANDMARKS) {
+    if (!G.lore.includes(loreId)) continue;
+    for (let i = 0; i < G.tiles.length; i++) if (G.tiles[i].t === tt && CHART[i]) { label(LORE[loreId].t.replace(/^The /, 'the '), i % W, Math.floor(i / W), 4); break; }
+  }
+  // a compass rose in the corner, inked
+  const cx = (CHART_N - CHART_M - 10) * k, cy = (CHART_M + 12) * k, r = 7 * k;
+  g.strokeStyle = '#5a4028'; g.fillStyle = '#5a4028'; g.lineWidth = Math.max(1, k * 0.5);
+  g.beginPath(); g.moveTo(cx, cy - r); g.lineTo(cx + r * 0.25, cy); g.lineTo(cx, cy + r); g.lineTo(cx - r * 0.25, cy); g.closePath(); g.fill();
+  g.beginPath(); g.moveTo(cx - r, cy); g.lineTo(cx + r, cy); g.stroke();
+  g.font = `${Math.max(9, Math.round(3 * k))}px Georgia, serif`; g.textBaseline = 'bottom';
+  g.fillText('N', cx, cy - r - k);
+  const pct = Math.round((G.charted || 0) * 100);
+  $('charttitle').textContent = `The Chart of ${BIOMES[G.biome] ? BIOMES[G.biome].name.replace(/^the /, 'the ') : 'the Wood'}`;
+  $('chartnote').textContent = `${pct}% of the wood charted. The blank is only blank because no one has been there yet. — Click anywhere charted to look there.`;
+}
+function openChart() {
+  if (!G || modalOpen) return;
+  chartReveal();
+  discover('chart', [HX, HY]);
+  showModal('chartmodal');
+  drawChart();
+  sfx('click');
+}
+
 /* the epitaph: what the village was, told plainly, once it is gone */
 function showDefeat() {
   const L = G.lost;
@@ -860,9 +987,12 @@ window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       if (!$('giftmodal').classList.contains('hidden') || !$('choicemodal').classList.contains('hidden') || !$('intromodal').classList.contains('hidden')) return;
       hideModal('settingsmodal');
+      hideModal('chartmodal');
     }
+    if ((e.key === 'm' || e.key === 'M') && !$('chartmodal').classList.contains('hidden')) hideModal('chartmodal');
     return;
   }
+  if (e.key === 'm' || e.key === 'M') { openChart(); return; }
   if (!G) return;
   const pan = 40;
   if (e.key === ' ') { e.preventDefault(); G.speed = G.speed === 0 ? 1 : 0; uiDirty = true; }
@@ -1953,6 +2083,16 @@ $('stokebtn').onclick = stoke;
 $('feedbtn').onclick = feedHearth;
 $('settingsbtn').onclick = () => { refreshSlots(); showModal('settingsmodal'); };
 $('closesettingsbtn').onclick = () => hideModal('settingsmodal');
+$('chartbtn').onclick = openChart;
+$('closechartbtn').onclick = () => hideModal('chartmodal');
+$('chartcanvas').addEventListener('click', e => {
+  const r = e.currentTarget.getBoundingClientRect(), k = r.width / CHART_N;
+  const tx = Math.floor(((e.clientX - r.left) / k - CHART_M) / CHART_S), ty = Math.floor(((e.clientY - r.top) / k - CHART_M) / CHART_S);
+  if (tx < 0 || ty < 0 || tx >= W || ty >= H) return;
+  if (!CHART[ty * W + tx]) { $('chartnote').textContent = 'Unknown ground. No one has been there yet.'; return; }
+  hideModal('chartmodal');
+  focusCam(tx, ty);
+});
 $('soundtoggle').onclick = () => { settings.sound = !settings.sound; saveSettings(); refreshSlots(); };
 $('buildbtn').onclick = () => { $('buildpop').classList.toggle('hidden'); sfx('click'); };
 $('chronbtn').onclick = () => {
