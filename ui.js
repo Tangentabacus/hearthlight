@@ -6,6 +6,9 @@
 const $ = id => document.getElementById(id);
 const canvas = $('game');
 const ctx = canvas.getContext('2d');
+// Keep darkness separate so braziers can clear it without erasing the world beneath.
+const darknessCanvas = document.createElement('canvas');
+const darknessCtx = darknessCanvas.getContext('2d');
 /* older Safari and Edge lack roundRect — without this, one draw call
    kills the frame loop and the whole world freezes mid-flame */
 if (!CanvasRenderingContext2D.prototype.roundRect) {
@@ -27,8 +30,6 @@ let dpr = 1;
 let lightAnim = BASE_LIGHT;
 /* each brazier's light breathes in and out like the Hearth's: id → drawn radius */
 const torchAnim = new Map();
-const darkCv = document.createElement('canvas');
-const darkCtx = darkCv.getContext('2d');
 const torchTarget = t => (t.fuel || 0) > 0 && !t.ruined ? TORCH_R : 0;
 function updateTorchAnim(dt) {
   const alive = new Set();
@@ -288,8 +289,8 @@ function refreshUI() {
     sb.title = sb.disabled ? 'There is not enough wood left to catch.' : 'Coax it back to life.';
   } else {
     sb.textContent = 'Tend the fire';
-    sb.disabled = G.res.wood < 10 || G.fire.fuel > FUEL_MAX - 3;
-    sb.title = G.res.wood < 10 ? 'The woodpile is bare.' : 'Throw wood on. The fire will thank you.';
+    sb.disabled = G.res.wood < STOKE_WOOD || G.fire.fuel > FUEL_MAX - 3;
+    sb.title = G.res.wood < STOKE_WOOD ? `Tending needs ${STOKE_WOOD} wood.` : `Add ${STOKE_WOOD} wood — a small daily kindness to the fire.`;
   }
   const fb = $('feedbtn');
   if (G.seen.ember && G.fire.lit && !(G.siege && !G.siege.done)) {
@@ -389,7 +390,7 @@ function refreshChron() {
       `<div class="lrow"><span>Contentment</span><span>${G.happy}/100</span></div>` +
       `<div class="lrow"><span>Food /day</span><span>${fmt(net('food'))}</span></div>` +
       `<div class="lrow"><span>Wood /day</span><span>${fmt(net('wood'))}</span></div>` +
-      `<div class="lrow"><span>The fire eats</span><span>${fireBurnRate().toFixed(1)} wood/day</span></div>`;
+      `<div class="lrow"><span>Daily firewood</span><span>~${(fireBurnRate() * STOKE_WOOD / STOKE_FUEL).toFixed(1)} wood/day</span></div>`;
     if (G.seen.stone) html += `<div class="lrow"><span>Stone /day</span><span>${fmt(net('stone'))}</span></div>`;
     if (G.seen.ember) html += `<div class="lrow"><span>Embers /day</span><span>${fmt(net('ember'))}</span></div>`;
     if (G.seen.coin) html += `<div class="lrow"><span>Coin</span><span>${Math.floor(G.res.coin)}</span></div>`;
@@ -691,15 +692,16 @@ let pinchDist = 0, longPress = null, touchMoved = false;
 canvas.addEventListener('touchstart', e => {
   e.preventDefault();
   for (const t of e.changedTouches) touches.set(t.identifier, { x: t.clientX, y: t.clientY });
-  touchMoved = false;
+  if (touches.size === e.changedTouches.length) touchMoved = false;
   if (touches.size === 1) {
     const t = e.changedTouches[0];
     mouse.x = t.clientX; mouse.y = t.clientY;
     clearTimeout(longPress);
     longPress = setTimeout(() => {
-      if (!touchMoved) { $('buildpop').classList.toggle('hidden'); if (navigator.vibrate) navigator.vibrate(15); }
+      if (!touchMoved) { touchMoved = true; $('buildpop').classList.toggle('hidden'); if (navigator.vibrate) navigator.vibrate(15); }
     }, 480);
-  } else if (touches.size === 2) {
+  } else if (touches.size >= 2) {
+    touchMoved = true;
     clearTimeout(longPress);
     const [a, b] = [...touches.values()];
     pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
@@ -735,6 +737,13 @@ canvas.addEventListener('touchend', e => {
     const t = e.changedTouches[0];
     handleTap(t.clientX, t.clientY);
   }
+  if (touches.size < 2) pinchDist = 0;
+}, { passive: false });
+canvas.addEventListener('touchcancel', e => {
+  e.preventDefault();
+  clearTimeout(longPress);
+  for (const t of e.changedTouches) touches.delete(t.identifier);
+  touchMoved = true;
   if (touches.size < 2) pinchDist = 0;
 }, { passive: false });
 
@@ -941,6 +950,48 @@ function nightAlpha() {
   const f = G.day % 1;
   // 1 at midnight, 0 at noon (it used to be the other way round: lit windows at midday, crickets at noon)
   return clamp((Math.cos(f * Math.PI * 2) + 1) / 2 * 1.4 - 0.2, 0, 1);
+}
+
+/* Shared light falloff. Every flame — the Hearth or a brazier — clears the same soft hole in one
+   dark veil and pools the same warmth over it; lookouts' sight clears part of the veil with no
+   warmth, and a brazier being placed shows a faint promise of its circle. Sources are in screen
+   space: { x, y, r, power, vision?, ghost? }. By night the circle dims a little toward its rim,
+   but its working middle always stays clear. Self-contained, so tests can drive it directly. */
+function drawLightSources(cw, ch, sources, night) {
+  if (darknessCanvas.width !== canvas.width || darknessCanvas.height !== canvas.height) {
+    darknessCanvas.width = canvas.width; darknessCanvas.height = canvas.height;
+  }
+  darknessCtx.setTransform(1, 0, 0, 1, 0, 0);
+  darknessCtx.clearRect(0, 0, darknessCanvas.width, darknessCanvas.height);
+  darknessCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  darknessCtx.globalCompositeOperation = 'source-over';
+  // the night is bluer than the day's dark, and the fire's warmth reads against it
+  darknessCtx.fillStyle = `rgba(${Math.round(7 - 3 * night)},${Math.round(9 - 2 * night)},${Math.round(13 + 6 * night)},0.96)`;
+  darknessCtx.fillRect(0, 0, cw, ch);
+  darknessCtx.globalCompositeOperation = 'destination-out';
+  // erasing alpha a from the 0.96 veil leaves 0.96·(1−a): solve for the shade we want left
+  const cut = left => Math.max(0, 1 - left / 0.96);
+  for (const s of sources) {
+    const k = s.ghost ? 0.45 : s.vision ? 0.42 : 1;     // a preview is only a promise of light; sight is not light
+    const light = darknessCtx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
+    light.addColorStop(0, `rgba(0,0,0,${cut(0.04 + night * 0.1) * k})`);
+    light.addColorStop(0.55, `rgba(0,0,0,${cut(0.07 + night * 0.11) * k})`);
+    light.addColorStop(0.82, `rgba(0,0,0,${cut(0.2 + night * 0.25) * k})`);
+    light.addColorStop(1, 'rgba(0,0,0,0)');
+    darknessCtx.fillStyle = light;
+    darknessCtx.fillRect(s.x - s.r, s.y - s.r, s.r * 2, s.r * 2);
+  }
+  darknessCtx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(darknessCanvas, 0, 0, cw, ch);
+  for (const s of sources) {
+    if (s.ghost || s.vision || s.power <= 0) continue;
+    const warmth = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
+    warmth.addColorStop(0, `rgba(255,174,76,${0.12 + s.power * 0.1 + night * s.power * 0.04})`);
+    warmth.addColorStop(0.65, `rgba(255,174,76,${0.04 + s.power * 0.04})`);
+    warmth.addColorStop(1, 'rgba(255,174,76,0)');
+    ctx.fillStyle = warmth;
+    ctx.fillRect(s.x - s.r, s.y - s.r, s.r * 2, s.r * 2);
+  }
 }
 
 /* each building type has its own silhouette; the hash varies the shade */
@@ -2402,58 +2453,32 @@ function draw() {
   // darkness + warmth in screen space: one dark veil, and every flame — the Hearth
   // or a brazier — burns the same soft hole through it and pools the same warmth
   const na = nightAlpha();
-  const lights = [{ x: HX, y: HY, r: R, warm: G.fire.lit ? G.fire.fuel / FUEL_MAX : 0, ph: 0 }];
+  const toScreen = (wx, wy) => [(wx + 0.5) * TILE * cam.z + cam.x, (wy + 0.5) * TILE * cam.z + cam.y];
+  const flickAt = ph => 1 + Math.sin(now / 300 + ph) * 0.008 + Math.sin(now / 97 + ph * 1.7) * 0.005;
+  const sources = [];
+  {
+    const [sx, sy] = toScreen(HX, HY);
+    sources.push({ x: sx, y: sy, r: (R + 0.5) * TILE * cam.z * flickAt(0), power: G.fire.lit ? G.fire.fuel / FUEL_MAX : 0 });
+  }
   for (const t of TORCHES) {
     const tr = torchAnim.get(t.id) || 0;
-    if (tr > 0.05) lights.push({ x: t.x, y: t.y, r: tr, warm: Math.min(1, (t.fuel || 0) / 24), ph: t.id });
+    if (tr <= 0.05) continue;
+    const [sx, sy] = toScreen(t.x, t.y);
+    sources.push({ x: sx, y: sy, r: (tr + 0.5) * TILE * cam.z * flickAt(t.id), power: Math.min(1, (t.fuel || 0) / 24) });
   }
   // what lookouts and scouts see: a grey, partial seeing — no warmth in it
-  for (const [vx, vy, vr] of visSrcs) lights.push({ x: vx - 0.5, y: vy - 0.5, r: vr, warm: 0, ph: 0, vision: true });
+  for (const [vx, vy, vr] of visSrcs) sources.push({ x: vx * TILE * cam.z + cam.x, y: vy * TILE * cam.z + cam.y, r: vr * TILE * cam.z, power: 0, vision: true });
   // placing a brazier: show the circle it will light before it is raised
   if (buildMode === 'torch' && !modalOpen) {
     const [wx, wy] = toWorld(mouse.x, mouse.y);
     const gx = Math.floor(wx), gy = Math.floor(wy);
-    if (gx >= 0 && gy >= 0 && gx < W && gy < H && placeInfo('torch', gx, gy).ok)
-      lights.push({ x: gx, y: gy, r: TORCH_R, warm: 0, ph: 0, ghost: true });
+    if (gx >= 0 && gy >= 0 && gx < W && gy < H && placeInfo('torch', gx, gy).ok) {
+      const [sx, sy] = toScreen(gx, gy);
+      sources.push({ x: sx, y: sy, r: (TORCH_R + 0.5) * TILE * cam.z, power: 0, ghost: true });
+    }
   }
-  if (darkCv.width !== canvas.width || darkCv.height !== canvas.height) {
-    darkCv.width = canvas.width; darkCv.height = canvas.height;
-  }
-  darkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  darkCtx.globalCompositeOperation = 'source-over';
-  darkCtx.clearRect(0, 0, cw, ch);
-  // the night is bluer than the day's dark, and the fire's warmth reads against it
-  darkCtx.fillStyle = css(mixRgb([9, 11, 15], [5, 8, 19], na), 0.96);
-  darkCtx.fillRect(0, 0, cw, ch);
-  darkCtx.globalCompositeOperation = 'destination-out';
-  // erasing alpha a from the 0.96 veil leaves 0.96·(1−a): solve for the shade we want left
-  const cut = left => Math.max(0, 1 - left / 0.96);
-  for (const L of lights) {
-    const sx = (L.x + 0.5) * TILE * cam.z + cam.x, sy = (L.y + 0.5) * TILE * cam.z + cam.y;
-    const rr = (L.r + 0.5) * TILE * cam.z;
-    if (sx + rr < 0 || sy + rr < 0 || sx - rr > cw || sy - rr > ch) continue;
-    const flick = 1 + Math.sin(now / 300 + L.ph) * 0.008 + Math.sin(now / 97 + L.ph * 1.7) * 0.005;
-    const k = L.ghost ? 0.45 : L.vision ? 0.42 : 1;   // a preview is only a promise of light; sight is not light
-    const g = darkCtx.createRadialGradient(sx, sy, rr * 0.2, sx, sy, rr * flick);
-    // by night the circle itself dims toward its rim: a warm pool, not a lit room
-    g.addColorStop(0, `rgba(0,0,0,${cut(0.06 + na * 0.2) * k})`);
-    g.addColorStop(0.55, `rgba(0,0,0,${cut(0.1 + na * 0.34) * k})`);
-    g.addColorStop(0.82, `rgba(0,0,0,${cut(0.2 + na * 0.42) * k})`);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    darkCtx.fillStyle = g;
-    darkCtx.beginPath(); darkCtx.arc(sx, sy, rr * flick, 0, 7); darkCtx.fill();
-  }
-  ctx.drawImage(darkCv, 0, 0, cw, ch);
-  for (const L of lights) {
-    if (L.ghost || L.vision) continue;
-    const sx = (L.x + 0.5) * TILE * cam.z + cam.x, sy = (L.y + 0.5) * TILE * cam.z + cam.y;
-    const rr = (L.r + 0.5) * TILE * cam.z;
-    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rr * (0.55 + 0.15 * na));
-    g.addColorStop(0, `rgba(255,170,70,${0.08 + 0.06 * L.warm + 0.07 * na * L.warm})`);
-    g.addColorStop(1, 'rgba(255,170,70,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(sx, sy, rr * (0.55 + 0.15 * na), 0, 7); ctx.fill();
-  }
+  // cull what is entirely off-screen, then let every flame clear the veil the same way
+  drawLightSources(cw, ch, sources.filter(s => s.x + s.r > 0 && s.y + s.r > 0 && s.x - s.r < cw && s.y - s.r < ch), na);
   // a warned raid: red chevrons on the rim of the light, pointing in from where they will come
   if (G.raid && G.raid.warned && !G.raid.spawned) {
     const hx = (HX + 0.5) * TILE * cam.z + cam.x, hy = (HY + 0.5) * TILE * cam.z + cam.y;
