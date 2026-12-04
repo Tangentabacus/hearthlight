@@ -105,6 +105,7 @@ function journalTrack(ev, d) {
     case 'death': if (r) r.deaths++; first('death'); bump(J.counts, 'death:' + String(d.reason).slice(0, 40)); break;
     case 'end': if (r) { r.end = d.how; r.year = yearNum(); } first('end_' + d.how); break;
     case 'chart': bump(J.counts, 'chart'); break;
+    case 'site': bump(J.counts, 'site:' + String(d.k).slice(0, 12)); first('site'); break;
     case 'error': J.errors.n++; J.errors.last = String(d.msg || '').slice(0, 140); break;
   }
   journalSave();
@@ -395,7 +396,7 @@ function paintChartPixels() {
     meadow: [[196, 188, 140], [184, 176, 128]], forest: [182, 172, 126], canopy: [[86, 104, 62], [70, 88, 52]], trunk: [92, 72, 48],
     ancient: [64, 118, 106], water: [[150, 168, 166], [132, 152, 152]], wave: [108, 130, 134], stone: [[172, 164, 144], [118, 112, 98]],
     road: [128, 118, 100], ruin: [86, 70, 54], mark: [128, 48, 36], berry: [164, 58, 58], edge: [108, 84, 56],
-    trail: [146, 114, 76], build: [66, 50, 34], roof: [120, 70, 50], ember: [226, 150, 60], fire: [[236, 110, 40], [250, 200, 90]],
+    trail: [146, 114, 76], build: [66, 50, 34], rust: [150, 70, 40], roof: [120, 70, 50], ember: [226, 150, 60], fire: [[236, 110, 40], [250, 200, 90]],
   };
   const known = (x, y) => x >= 0 && y >= 0 && x < W && y < H && CHART[y * W + x];
   for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) {
@@ -407,7 +408,7 @@ function paintChartPixels() {
       switch (t.t) {
         case 'water': c = P.water[(Y + (h & 3)) % 4 === 0 ? 1 : 0]; if ((X * 2 + Y * 3 + h) % 9 === 0) c = P.wave; break;
         case 'tree': case 'ancient': c = P.forest; break;
-        case 'stone': c = P.stone[alt]; break;
+        case 'stone': case 'ironseam': c = P.stone[alt]; break;
         case 'road': c = P.road; break;
         default: c = P.meadow[alt];
       }
@@ -419,6 +420,7 @@ function paintChartPixels() {
       put(cx, cy - 1, can); put(cx - 1, cy, can); put(cx, cy, can); put(cx + 1, cy, can); put(cx, cy + 1, P.trunk);
       if (t.t === 'ancient') put(cx, cy - 2, can);
     } else if (t.t === 'stone') { put(cx - 1, cy, P.stone[1]); put(cx + 1, cy + 1, P.stone[1]); put(cx, cy - 1, P.stone[1]); }
+    else if (t.t === 'ironseam') { put(cx - 1, cy, P.rust); put(cx, cy, P.rust); put(cx + 1, cy - 1, P.rust); put(cx, cy + 1, P.stone[1]); }
     else if (t.t === 'berry') { put(cx, cy, P.berry); put(cx + 1, cy + 1, P.berry); }
     else if (t.t === 'ruin') { put(cx - 1, cy - 1, P.ruin); put(cx, cy - 1, P.ruin); put(cx + 1, cy - 1, P.ruin); put(cx - 1, cy, P.ruin); put(cx + 1, cy, P.ruin); put(cx - 1, cy + 1, P.ruin); put(cx + 1, cy + 1, P.ruin); }
     else if (LANDMARK_TILES.has(t.t)) { for (const [dx, dy] of [[0, -2], [-1, -1], [1, -1], [-2, 0], [2, 0], [0, 0], [-1, 1], [1, 1], [0, 2]]) put(cx + dx, cy + dy, P.mark); }
@@ -437,6 +439,13 @@ function paintChartPixels() {
     if (b.type === 'torch') { put(cx, cy, (b.fuel || 0) > 0 ? P.ember : P.build); put(cx, cy - 1, (b.fuel || 0) > 0 ? P.ember : P.build); continue; }
     if (b.type === 'farm') { for (let k = -2; k <= 2; k++) { put(cx + k, cy - 1, P.trail); put(cx + k, cy + 1, P.trail); } continue; }
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) put(cx + i, cy + j, j === -1 ? P.roof : P.build);
+  }
+  // sites: a ring of ink around a question, or a filled mark once searched
+  for (const st of G.sites || []) {
+    if (!siteKnown(st)) continue;
+    const cx = M + st.x * S + 2, cy = M + st.y * S + 2;
+    if (st.done) { for (const [dx, dy] of [[0, -1], [-1, 0], [0, 0], [1, 0], [0, 1]]) put(cx + dx, cy + dy, P.mark); }
+    else for (let a = 0; a < Math.PI * 2; a += 0.4) put(Math.round(cx + Math.cos(a) * 4), Math.round(cy + Math.sin(a) * 4), P.mark);
   }
   // the hearth, and how far its light reaches now
   const hx = M + HX * S + 2, hy = M + HY * S + 2;
@@ -488,6 +497,14 @@ function drawChart() {
     if (!G.lore.includes(loreId)) continue;
     for (let i = 0; i < G.tiles.length; i++) if (G.tiles[i].t === tt && CHART[i]) { label(LORE[loreId].t.replace(/^The /, 'the '), i % W, Math.floor(i / W), 4); break; }
   }
+  for (const st of G.sites || []) {
+    if (!siteKnown(st)) continue;
+    if (st.done) { label(SITES[st.k].name.replace(/^The /, 'the '), st.x, st.y, 3); continue; }
+    const [x, y] = at(st.x, st.y);
+    g.save(); g.font = `bold ${Math.max(12, Math.round(5 * k))}px Georgia, serif`; g.textBaseline = 'middle';
+    g.lineWidth = Math.max(2, k * 0.8); g.strokeStyle = 'rgba(214,198,156,0.9)'; g.strokeText('?', x, y);
+    g.fillStyle = '#80301e'; g.fillText('?', x, y); g.restore();
+  }
   // a compass rose in the corner, inked
   const cx = (CHART_N - CHART_M - 10) * k, cy = (CHART_M + 12) * k, r = 7 * k;
   g.strokeStyle = '#5a4028'; g.fillStyle = '#5a4028'; g.lineWidth = Math.max(1, k * 0.5);
@@ -496,8 +513,9 @@ function drawChart() {
   g.font = `${Math.max(9, Math.round(3 * k))}px Georgia, serif`; g.textBaseline = 'bottom';
   g.fillText('N', cx, cy - r - k);
   const pct = Math.round((G.charted || 0) * 100);
+  const open = (G.sites || []).filter(st => siteKnown(st) && !st.done).length;
   $('charttitle').textContent = `The Chart of ${BIOMES[G.biome] ? BIOMES[G.biome].name.replace(/^the /, 'the ') : 'the Wood'}`;
-  $('chartnote').textContent = `${pct}% of the wood charted. The blank is only blank because no one has been there yet. — Click anywhere charted to look there.`;
+  $('chartnote').textContent = `${pct}% of the wood charted.${open ? ` ${open} question mark${open > 1 ? 's' : ''} — places no one has searched yet.` : ' The blank is only blank because no one has been there yet.'} — Click anywhere charted to look there.`;
 }
 function openChart() {
   if (!G || modalOpen) return;
@@ -530,7 +548,7 @@ function showDefeat() {
 }
 
 /* ---------- HUD ---------- */
-const RES_ICON = { wood: '🪵', stone: '🪨', ember: '✨', coin: '🪙', food: '🌾' };
+const RES_ICON = { wood: '🪵', stone: '🪨', ember: '✨', coin: '🪙', food: '🌾', iron: '🔩' };
 function buildBuildMenu() {
   const menu = $('buildmenu');
   menu.innerHTML = '';
@@ -560,6 +578,7 @@ function refreshUI() {
     `<div>🌾 ${Math.floor(G.res.food)}${capTxt('food')}</div>` +
     `<div>🪵 ${Math.floor(G.res.wood)}${capTxt('wood')}</div>`;
   if (G.seen.stone) rows += `<div>🪨 ${Math.floor(G.res.stone)}${capTxt('stone')}</div>`;
+  if (G.seen.iron) rows += `<div title="Iron${forged() ? ' — the forge keeps every edge keen' : ''}">🔩 ${Math.floor(G.res.iron)}${capTxt('iron')}${forged() ? ' ⚒️' : ''}</div>`;
   if (G.seen.ember) rows += `<div>✨ ${Math.floor(G.res.ember)}</div>`;
   if (G.seen.coin) rows += `<div>🪙 ${Math.floor(G.res.coin)}</div>`;
   $('storeshud').innerHTML = rows;
@@ -712,6 +731,7 @@ function refreshChron() {
       ((G.expeditions || []).map(e => `<div class="lrow"><span>Out to the ${e.dir}</span><span>${e.members.map(v => v.name).join(', ')} · ${e.phase === 'out' ? 'outbound' : e.phase === 'search' ? 'searching' : 'coming home'} · 🌾${Math.max(0, Math.floor(e.food))} 🪵${Math.max(0, Math.floor(e.wood))}</span></div>`).join('')) +
       `<div class="lrow"><span>Daily firewood</span><span>~${(fireBurnRate() * STOKE_WOOD / STOKE_FUEL).toFixed(1)} wood/day</span></div>`;
     if (G.seen.stone) html += `<div class="lrow"><span>Stone /day</span><span>${fmt(net('stone'))}</span></div>`;
+    if (G.seen.iron) html += `<div class="lrow"><span>Iron /day</span><span>${fmt(net('iron'))}${G.builds.some(b => b.type === 'forge' && b.built) ? ` · edges ${forged() ? 'keen ⚒️' : 'dull'}` : ''}</span></div>`;
     if (G.seen.ember) html += `<div class="lrow"><span>Embers /day</span><span>${fmt(net('ember'))}</span></div>`;
     if (G.seen.coin) html += `<div class="lrow"><span>Coin</span><span>${Math.floor(G.res.coin)}</span></div>`;
     html +=
@@ -1755,6 +1775,7 @@ function drawScene() {
   // so a villager can walk behind a tree and a tree can hide a corner of a roof
   const list = [];
   const put = (y, fn) => list.push([y, fn]);
+  const siteAt = new Map((G.sites || []).filter(st => st.k !== 'iron').map(st => [idx(st.x, st.y), st]));
 
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const tileLit = litDraw(x, y);
@@ -1769,6 +1790,7 @@ function drawScene() {
     else if (t.t === 'ancient') { s = ancientSprite(Math.floor(now / 420 + x) % 3); shadowOf(bx, by, 16, x + 0.5, y + 0.5); }
     else if (t.t === 'berry') { s = bushSprite(h % 3, winter ? 0 : Math.min(6, Math.round(t.amt / 2)), winter); shadowOf(bx, by, 10, x + 0.5, y + 0.5); }
     else if (t.t === 'stone') { s = rockSprite(h % 3); shadowOf(bx, by, 13, x + 0.5, y + 0.5); }
+    else if (t.t === 'ironseam') { s = ironSprite(h % 2, Math.floor(now / 1100 + x) % 2); shadowOf(bx, by, 13, x + 0.5, y + 0.5); }
     else if (t.t === 'ruin') { s = ruinSprite(Math.floor(now / 700 + x) % 2); shadowOf(bx, by, 13, x + 0.5, y + 0.5); }
     else if (LANDMARK_TILES.has(t.t)) {
       const awake = t.t === 'mast' ? G.flags.mastAwake : t.t === 'statue' ? G.flags.statueAwake : false;
@@ -1794,6 +1816,8 @@ function drawScene() {
       }
     }
     if (s) { const sp = s, l = lvl; put(by, () => blit(ctx, sp, l, bx + shake, by)); }
+    const site = siteAt.get(idx(x, y));
+    if (site) { const sp = siteSprite(site.k, Math.floor(now / 600 + x) % 2, site.done), l = lvl; shadowOf(px + 8, py + 14, 16, x + 0.5, y + 0.5); put(py + 14, () => blit(ctx, sp, l, px + 8, py + 14)); }
   }
 
   // the light edge rings — a quiet line where the light stops
@@ -1857,7 +1881,7 @@ function drawScene() {
       const ph = b.phase || 'fallow';
       const phase = ph === 'grow' ? 'grow' + ((b.growth || 0) < 0.34 ? 0 : (b.growth || 0) < 0.67 ? 1 : 2) : ph === 'fallow' && winter ? 'frozen' : ph;
       s = buildingSprite('farm', { phase, lvl: b.lvl, f: Math.floor(now / 760 + b.id) % 2 });
-    } else s = buildingSprite(b.type, { lvl: b.lvl, lit: b.type === 'cabin' && night, f: fA });
+    } else s = buildingSprite(b.type, { lvl: b.lvl, lit: (b.type === 'cabin' && night) || (b.type === 'forge' && forged()), f: fA });
     if (b.halt) lvl = Math.max(0, lvl - 1);
     const shakeX = !b.built && busyCrews.has(b.id) ? (Math.floor(now / 70) % 2) : 0;
     if (b.type !== 'palisade' && b.type !== 'farm' && b.type !== 'muster') shadowOf(wx, wy - 2, b.type === 'torch' ? 9 : 16, b.x + 0.5, b.y + 0.5);
@@ -2170,7 +2194,7 @@ function traderRows() {
   if (G.trader.state !== 'here') return '';
   let html = `<h3>🛞 The Trader</h3><div class="sdesc">Leaves in ${Math.max(1, Math.ceil(G.trader.leaves - G.day))} day(s). Prices follow his appetites.</div>`;
   for (const r of Object.keys(TRADE_GOODS)) {
-    if (r !== 'food' && r !== 'wood' && !G.seen[r]) continue;
+    if (r !== 'food' && r !== 'wood' && !G.seen[r] && !(r === 'iron' && G.hearth.level >= 3)) continue;
     const g2 = TRADE_GOODS[r];
     html += `<div class="srow"><span>${RES_ICON[r]} ×${g2.unit}</span><span>` +
       `<button class="btn" data-trade="${r}" data-dir="sell" ${G.res[r] < g2.unit ? 'disabled' : ''}>Sell ${sellPrice(r)}🪙</button> ` +
@@ -2278,7 +2302,9 @@ $('chartcanvas').addEventListener('click', e => {
   if (tx < 0 || ty < 0 || tx >= W || ty >= H) return;
   if (chartPicking) {
     if (Math.hypot(tx - HX, ty - HY) < 8) { $('chartnote').textContent = 'That is barely past the woodpile. Somewhere further.'; return; }
-    openExpeditionPlan(tx, ty);
+    const near = (G.sites || []).filter(siteKnown).sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty))[0];
+    if (near && Math.hypot(near.x - tx, near.y - ty) <= 3) openExpeditionPlan(near.x, near.y);
+    else openExpeditionPlan(tx, ty);
     return;
   }
   if (!CHART[ty * W + tx]) { $('chartnote').textContent = 'Unknown ground. No one has been there yet.'; return; }
@@ -2312,7 +2338,11 @@ function renderExpeditionPlan() {
   const dir = dirName(exPlan.tx - HX, exPlan.ty - HY);
   const known = CHART[idx(exPlan.tx, exPlan.ty)];
   $('extitle').textContent = `An Expedition to the ${dir[0].toUpperCase() + dir.slice(1)}`;
-  $('exsum').innerHTML = `${Math.round(plan.d)} paces of ${known ? 'charted ground' : '<b>unknown dark</b>'} — about <b>${plan.days.toFixed(1)} days</b> there, a look round, and back. ` +
+  const sites = (G.sites || []).filter(st => siteKnown(st) && Math.hypot(st.x - exPlan.tx, st.y - exPlan.ty) <= SITE_REACH);
+  const siteTxt = sites.map(st => st.done
+    ? (SITES[st.k].again ? ` <b>${SITES[st.k].name}</b> is there — worth going back to.` : ` <b>${SITES[st.k].name}</b> is there, already searched.`)
+    : ` Marked on the chart there: <i>${SITES[st.k].hint}</i>. What is it?`).join('');
+  $('exsum').innerHTML = `${Math.round(plan.d)} paces of ${known ? 'charted ground' : '<b>unknown dark</b>'} — about <b>${plan.days.toFixed(1)} days</b> there, a look round, and back.${siteTxt} ` +
     `Choose two to four to go. They leave their work, and the village, until they return.`;
   $('exlist').innerHTML = G.villagers.filter(canSend).map(v => {
     const on = exPlan.ids.includes(v.id), f = fighting(v);

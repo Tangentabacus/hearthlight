@@ -280,6 +280,99 @@ function ruinSprite(frame) {
   });
 }
 
+/* a red seam: grey boulders split open on rust, with a wet glint where the iron shows */
+function ironSprite(shape, frame) {
+  return spr('iron' + shape + '.' + frame, () => {
+    const pb = new PB(18, 16), st = ramp('#74706e'), ru = ramp('#9a4a2a');
+    const tones = [st.d2, st.d, st.b, st.l];
+    const boulders = [[[5, 10, 4.5, 4], [12, 9, 4.6, 5]], [[9, 9, 6.4, 5.4], [4, 12, 2.8, 2.4]]][shape];
+    for (const [x, y, rx, ry] of boulders) pb.ball(x, y, rx, ry, tones, 0.06);
+    // the seam: a crooked rust vein through the rock
+    for (const [x, y] of [[3, 11], [4, 10], [5, 10], [6, 9], [7, 9], [8, 8], [9, 8], [10, 9], [11, 8], [12, 7], [13, 7], [14, 8]]) {
+      if (!pb.get(x, y)) continue;
+      pb.set(x, y, ru.b); if (pb.get(x, y + 1)) pb.set(x, y + 1, ru.d);
+      if (pb.get(x, y - 1) && (x % 3 === 0)) pb.set(x, y - 1, ru.l);
+    }
+    pb.set(9 + frame * 3, 8, ru.l2);                                    // a glint that moves as the light does
+    for (const [x, y] of [[4, 13], [13, 12]]) pb.set(x, y, '#7a3a20');   // rust run down the stone
+    pb.outline(st.o);
+    return { pb, ax: 9, ay: 14 };
+  });
+}
+/* the sites: each a small scene, read from a distance */
+function siteSprite(kind, frame, done) {
+  return spr(`site${kind}.${frame}.${done ? 1 : 0}`, () => {
+    let pb, ax, ay;
+    if (kind === 'camp') {
+      pb = new PB(22, 16); ax = 11; ay = 14;
+      const cl = ramp('#8a7a5a');
+      for (let y = 4; y <= 13; y++) { const half = (y - 4) * 0.8; for (let x = Math.round(8 - half); x <= Math.round(8 + half); x++) pb.set(x, y, x < 8 - half * 0.2 ? cl.l : x > 8 + half * 0.5 ? cl.d : cl.b); }
+      for (let y = 8; y <= 13; y++) { const half = (y - 8) * 0.45; for (let x = Math.round(8 - half); x <= Math.round(8 + half); x++) pb.set(x, y, '#2a2018'); }
+      pb.line(8, 2, 8, 4, '#5a3e26');
+      for (let x = 2; x <= 7; x++) if (x % 2 === frame) pb.set(x, 13, cl.d2);       // a torn flap, stirring
+      // the cold fire ring, and a pack hung high on a pole
+      for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; pb.set(17 + Math.round(Math.cos(a) * 2.4), 12 + Math.round(Math.sin(a) * 1.2), '#6a6a6e'); }
+      pb.set(17, 12, '#2a2420');
+      pb.line(20, 3, 20, 13, '#5a3e26'); pb.rect(18, 4, 3, 3, ramp('#7a6040').b); pb.set(18, 4, ramp('#7a6040').l);
+      pb.outline(cl.o);
+    } else if (kind === 'wreck') {
+      pb = new PB(28, 14); ax = 14; ay = 12;
+      const st = ramp('#6e7880');
+      pb.ball(12, 8, 9, 3.6, [st.d2, st.d, st.b, st.l]);                       // the long body, lying down
+      pb.ball(23, 7, 3.4, 3, [st.d2, st.d, st.b, st.l]);                       // the head
+      pb.disc(24, 6.5, 1.2, done ? '#1a1c20' : glow(frame ? '#8ad0ff' : '#5a9ad0'));   // one eye, not quite dark
+      for (const x of [5, 9, 13, 17]) pb.set(x, 6, st.d2);
+      pb.line(3, 11, 0, 13, st.d); pb.line(8, 11, 6, 13, st.d);                // splayed legs
+      if (done) { pb.rect(9, 6, 6, 3, '#1c1c22'); pb.set(10, 7, '#7a3a20'); }   // cut open
+      for (const [x, y] of [[4, 9], [15, 10], [20, 9]]) pb.set(x, y, '#5a7a3a');
+      pb.outline(st.o);
+    } else if (kind === 'hermit') {
+      pb = new PB(20, 18); ax = 10; ay = 16;
+      const th = ramp('#6a6a44');
+      pb.ball(7, 12, 6, 5, [th.d2, th.d, th.b, th.l]);
+      pb.ellipse(7, 15, 1.6, 2.4, (x, y) => y >= 14 ? '#1e1610' : null);
+      for (let y = 8; y <= 15; y += 2) for (let x = 2; x <= 12; x++) if (pb.get(x, y) && (x + y) % 3 === 0) pb.set(x, y, th.d);
+      pb.outline(th.o);
+      // a fire no bigger than a hat
+      pb.set(15, 15, '#5a3e26'); pb.set(17, 15, '#5a3e26');
+      pb.set(16, 14, glow(frame ? '#ffd070' : '#ff9a40')); pb.set(16, 13, glow(frame ? '#ff8030' : '#ffc050')); if (frame) pb.set(15, 13, glow('#ff7a30'));
+    } else if (kind === 'graves') {
+      pb = new PB(22, 16); ax = 11; ay = 14;
+      const st = ramp('#7a7c80');
+      for (const [cx, h] of [[5, 6], [11, 8], [17, 5]]) {
+        for (let k = 0; k < h; k += 2) pb.ball(cx + ((k / 2) % 2 ? 0.5 : -0.5), 13 - k, 2.6 - k * 0.18, 1.3, [st.d, st.b, st.l]);
+      }
+      pb.outline(st.o);
+      pb.set(11, 4, '#c8b070'); pb.set(12, 4, '#e0c050');                     // a flower someone left
+      if (done) { pb.set(5, 7, '#d86a7a'); pb.set(17, 8, '#e0c050'); }
+    } else if (kind === 'spring') {
+      pb = new PB(22, 18); ax = 11; ay = 15;
+      const st = ramp('#6a6e74'), wa = ramp('#5a9aa8');
+      pb.ellipse(11, 13, 8.5, 3.4, st.b);
+      pb.ellipse(11, 13, 7, 2.4, (x, y, u, v) => v < -0.3 ? wa.l : (x + y + frame) % 5 === 0 ? wa.l2 : wa.b);
+      for (const [x, y] of [[3, 12], [19, 13], [6, 15], [16, 15]]) pb.set(x, y, '#5a8a3a');
+      pb.outline(st.o);
+      // steam, curling up
+      for (let k = 0; k < 3; k++) {
+        const bx = 7 + k * 4, ph = (frame + k) % 2;
+        for (let y = 2; y <= 9; y++) if ((y + k) % 2 === 0) pb.set(bx + Math.round(Math.sin((y + ph * 2) * 0.9) * 1.2), y, withAlpha('#e8eef0', 70 + y * 8));
+      }
+    } else {                                           // the grey door
+      pb = new PB(22, 18); ax = 11; ay = 16;
+      const mound = ramp('#4e5a3a'), door = ramp(done ? '#3a3a40' : '#8a9098');
+      pb.ball(11, 16, 11, 10, [mound.d2, mound.d, mound.b, mound.l]);
+      pb.rect(7, 7, 8, 9, door.b); pb.rect(7, 7, 8, 1, door.l); pb.rect(14, 7, 1, 9, door.d);
+      if (done) pb.rect(8, 8, 6, 8, '#141418');
+      else { pb.rect(9, 9, 4, 2, door.d); pb.set(13, 12, '#c8a040'); }
+      pb.set(7, 6, frame ? '#c83020' : '#5a1810');                             // a little red light above it
+      pb.outline(mound.o);
+      if (!done) pb.set(7, 6, glow(frame ? '#ff4030' : '#7a2018'));
+    }
+    if (!done) { for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) pb.set(1 + dx, 1 + dy, glow('#e8d8a0')); }   // a mark not yet searched
+    return { pb, ax, ay };
+  });
+}
+
 /* ---------- the old world, half-swallowed ---------- */
 function landmarkSprite(kind, frame, awake, amt) {
   return spr(`lm${kind}.${frame}.${awake ? 1 : 0}.${amt > 0 ? 1 : 0}`, () => {
@@ -799,6 +892,21 @@ function buildingSprite(type, v) {
         pb.ellipse(8.5, Y(25), 3, 3.6, (x, y) => y >= Y(22) ? glow((x + y + f) % 2 ? '#ff8a30' : '#ffc050') : null);
         pb.set(8, Y(24), glow(f ? '#fff0b0' : '#ffd070'));
         const log = ramp('#7a5634'); pb.rect(0, Y(24), 3, 2, log.b); pb.set(0, Y(24), '#c8a068');
+        break;
+      }
+      case 'forge': {
+        // a stone forge under a lean-to: bellows, anvil, a quench barrel; it glows while worked
+        stoneWall(pb, 2, 9, Y(14), Y(25), '#7a7470');
+        const roof = ramp('#5a4a3a');
+        for (let x = 1; x <= 16; x++) { const y = Y(11) + Math.round((x - 1) * 3 / 15); pb.set(x, y, roof.l); pb.set(x, y + 1, roof.b); pb.set(x, y + 2, roof.d); }
+        pb.line(15, Y(14), 15, Y(25), '#5a3e26');
+        stoneWall(pb, 4, 7, Y(4), Y(11), '#6a6460');                                   // the chimney
+        pb.rect(4, Y(19), 5, 4, v.lit ? glow((f % 2) ? '#ff8a30' : '#ffb050') : '#2a2020');
+        if (v.lit) { pb.set(5, Y(20), glow('#fff0b0')); pb.set(6, Y(3), withAlpha('#b0a8a0', 120)); pb.set(5 + (f % 2), Y(2), withAlpha('#b0a8a0', 80)); }
+        const anvil = ramp('#4a4e56');
+        pb.rect(10, Y(21), 5, 2, anvil.b); pb.rect(10, Y(21), 5, 1, anvil.l); pb.rect(11, Y(23), 3, 3, anvil.d);
+        if (v.lit && f % 2) pb.set(12, Y(20), glow('#ffe090'));                         // a spark off the hammer
+        const bar = ramp('#6a4a2c'); pb.rect(15, Y(22), 3, 4, bar.b); pb.rect(15, Y(22), 3, 1, '#3a5a6a');
         break;
       }
       case 'shrine': {

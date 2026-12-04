@@ -62,16 +62,17 @@ const BUILDS = {
   delver:     { name: "Delvers' Camp",     emoji: '🏮', cost: { wood: 25 },            slots: 2, unlock: 2, color: '#7a5a85', work: 2.5, near: ['ruin', 'derrick', 'vault'], desc: 'Old places hold old fire. And older things.' },
   lookout:    { name: 'Lookout Tower',     emoji: '🔭', cost: { wood: 12 },            slots: 1, unlock: 2, color: '#6a6048', work: 2,   desc: 'No flame — just a long ladder and younger eyes. Sees far into the dark, and sees a raid gathering a full day before it comes. Protects nothing.' },
   muster:     { name: 'Muster Green',      emoji: '🪤', cost: { wood: 10 },            slots: 2, unlock: 2, color: '#7a6048', work: 1.5, desc: 'Clubs and courage. Militia guard what is being hurt — they do not go looking.' },
-  quarry:     { name: 'Quarry',            emoji: '⛏️', cost: { wood: 16 },            slots: 2, unlock: 3, color: '#707a85', work: 2.5, near: 'stone', desc: 'Stone, for those willing to break it loose.' },
+  quarry:     { name: 'Quarry',            emoji: '⛏️', cost: { wood: 16 },            slots: 2, unlock: 3, color: '#707a85', work: 2.5, near: ['stone', 'ironseam'], desc: 'Stone, for those willing to break it loose — and iron, where a red seam lies in the light.' },
   watch:      { name: 'Watch Post',        emoji: '🛡️', cost: { wood: 15, stone: 5 },  slots: 2, unlock: 3, color: '#8a4040', work: 2.5, desc: 'Soldiers. They hunt the things in the dark, and they do not stop at the light\'s edge.' },
   garrison:   { name: 'Garrison',          emoji: '🏹', cost: { wood: 30, stone: 15 }, slots: 3, unlock: 5, color: '#8a5050', work: 3.5, desc: 'Bows for keeping the dark at arm\'s length — or scouts, with a captive spark, for walking into it.' },
   torch:      { name: 'Brazier',           emoji: '🔆', cost: { wood: 8, ember: 1 },   slots: 0, unlock: 3, color: '#a06a2a', work: 1,   desc: 'A captive spark — light, planted where you need it. Chain them outward, each in the last one\'s light.' },
   lamplighter:{ name: "Lamplighter's Post", emoji: '🪔', cost: { wood: 10 },           slots: 1, unlock: 3, color: '#a08040', work: 1.5, desc: 'Someone to walk the chain of braziers with an armful of wood — even at night. They can only walk where it is lit.' },
   palisade:   { name: 'Palisade',          emoji: '🛑', cost: { wood: 4 },             slots: 0, unlock: 3, color: '#5a4628', work: 0.8, desc: 'Sharpened logs. The dark must walk around.' },
   kiln:       { name: 'Ember Kiln',        emoji: '🔥', cost: { wood: 20, stone: 12 }, slots: 1, unlock: 4, color: '#9a4a30', work: 3,   desc: 'Wood in. Something brighter out. Slowly.' },
+  forge:      { name: 'Forge',             emoji: '⚒️', cost: { wood: 18, stone: 14, iron: 4 }, slots: 1, unlock: 3, color: '#6a5a58', work: 3, desc: 'Iron in, edges out. While a smith works it, tools bite deeper (+12% gathering) and every weapon strikes harder. Burns iron to stay hot.' },
   shrine:     { name: 'Shrine of Sparks',  emoji: '🕯️', cost: { wood: 10, stone: 25 }, slots: 0, unlock: 4, color: '#a08a40', work: 3,   desc: 'A small comfort against the dark.' },
 };
-const JOB_TYPES = ['forager', 'woodcutter', 'fisher', 'hunter', 'farm', 'quarry', 'delver', 'watch', 'kiln', 'lookout', 'muster', 'garrison', 'lamplighter'];
+const JOB_TYPES = ['forager', 'woodcutter', 'fisher', 'hunter', 'farm', 'quarry', 'delver', 'watch', 'kiln', 'lookout', 'muster', 'garrison', 'lamplighter', 'forge'];
 const B_HP = 6;                       // every building can take six blows
 /* three things hunt in the dark, in rising order of nightmare */
 const MONSTER_TYPES = {
@@ -79,7 +80,7 @@ const MONSTER_TYPES = {
   breaker: { hp: 4, speed: 130, lightDmg: 8,  tolerance: 0.3,  aggressive: true,  lightFloor: 1, name: 'a breaker' },
   hulk:    { hp: 6, speed: 55,  lightDmg: 3,  tolerance: 0.85, aggressive: true,  name: 'a hulking shadow' },
 };
-const GATHER_KINDS = { woodcutter: ['ancient', 'tree'], forager: ['berry'], quarry: ['stone'], delver: ['derrick', 'vault', 'ruin'], fisher: ['fish', 'water'] };
+const GATHER_KINDS = { woodcutter: ['ancient', 'tree'], forager: ['berry'], quarry: ['ironseam', 'stone'], delver: ['derrick', 'vault', 'ruin'], fisher: ['fish', 'water'] };
 
 const PERKS = [
   { id: 'greenthumb',  name: 'Green Thumb',        desc: 'Crops come in a third heavier.' },
@@ -187,6 +188,16 @@ const LORE = {
   'thread_eyes':  { t: 'Noise and Pain',      x: 'They see by ordered light, and fire is noise, and noise is pain. Knowing it, your people build their fires ragged and loud on purpose. The light bites the watchers harder now.' },
   'notice':       { t: 'Being Noticed',       x: 'Every light is a report. A wider fire, a lit brazier, another roof, another mouth, a chimney smoking at noon: the watchers see it, and the Registry writes it down — and a file, once open, closes slowly. The more they have written, the more often they come, the more come, and the worse the things they send. You can grow bright and fast and draw the dark, or small and quiet and slow. The ledger keeps the count.' },
   'chart':        { t: 'The Chart',           x: 'Someone began keeping a map: charcoal on a scraped hide, every patch of ground the light or a lookout has ever touched. The Registry keeps maps too. The difference is that this one belongs to the people on it.' },
+  'iron':         { t: 'Iron',                x: 'Red rock that rings when you strike it. The old world ran on it — the watchers are made of it. Worked in a forge it becomes something better than stone: an edge.' },
+  'forge':        { t: 'The Forge',           x: 'Charcoal, bellows, an anvil made of a watcher\'s footplate. Iron goes in and edges come out: a keener axe, a hoe that bites, a spearhead the dark can feel. But a forge left cold for a few days and every edge in the village goes dull again.' },
+  'sites':        { t: 'Question Marks',      x: 'The chart has places on it no one has visited — glimpsed from a lookout, or past the edge of a party\'s torch. A question mark is a promise and a dare. Send an expedition to search there.' },
+  'site_iron':    { t: 'The Red Seam',        x: 'Iron, showing through the ground like a wound. A party can carry a few loads home; if the light ever reaches it, a quarry can work it properly.' },
+  'site_camp':    { t: 'The Empty Camp',      x: 'Another band of runaways stopped here, built a fire, and hung their food high. Then the fire went out. Their tents are still standing. Some of them, it turns out, are too.' },
+  'site_wreck':   { t: 'The Fallen Watcher',  x: 'One of them, down in the bracken, its glass eyes dark. Cut open it is mostly iron, and a tag that says what it was for. It was heavy. It was very patient. It is not either now.' },
+  'site_hermit':  { t: "The Hermit's Fire",   x: 'A single keeper who never joined anyone, tending a fire no bigger than a hat for eleven years. They know every strange place in the wood, and are glad — briefly, gruffly — to tell someone.' },
+  'site_graves':  { t: 'The Cairns',          x: 'Stones piled over the ones who ran before you and got this far. Names cut into the top stones by someone who stayed to cut them. Your people read every name aloud before they go home.' },
+  'site_spring':  { t: 'The Warm Spring',     x: 'Water that comes up warm out of the ground, winter and summer. Wounds close in it. Cress grows thick around the edge. Anyone who has bathed there talks about it for a week.' },
+  'site_cache':   { t: 'The Grey Door',       x: 'A registry store, cut into a hill and forgotten by everyone except the machines. Scrip, iron, ledgers. Opening it set something ringing far away. Worth it, probably.' },
   'expeditions':  { t: 'Into the Dark',       x: 'A few go out past the light with torches and a sack of food, toward a place no one has seen. They walk by their own small fire. The further they go the more they find — and the more the dark finds them. What they bring back only counts if they come back.' },
   'thread_fire':  { t: 'The Keepers\' Knowledge', x: 'Embers are seeds. Your fire is the newest of a very old line — and it knows it. The Hearth asks one ember less each time it grows.' },
 };
@@ -299,6 +310,9 @@ const adults = () => G.villagers.filter(v => v.age >= ADULT_AGE);
 const isWinter = () => season() === 3;
 const slotsOf = b => (BUILDS[b.type].slots || 0) + (b.lvl > 1 ? 1 : 0);
 const lvlMult = b => b.lvl > 1 ? 1.18 : 1;
+/* the forge keeps edges keen for a few days after the smith last worked iron */
+const FORGE_IRON = 0.25, IRON_RATE = 0.3;
+const forged = () => !!G && G.day < (G.forgedUntil || 0);
 const cabinCap = c => c.lvl > 1 ? 7 : 5;
 
 function isLit(x, y) {
@@ -455,7 +469,7 @@ function housingCap() {
 }
 function caps() {
   const n = G.builds.filter(b => b.type === 'storehouse' && b.built && !b.ruined).reduce((s, b) => s + (b.lvl > 1 ? 2 : 1), 0);
-  return { food: 150 + 150 * n, wood: 150 + 150 * n, stone: 60 + 75 * n, ember: 999, coin: 99999 };
+  return { food: 150 + 150 * n, wood: 150 + 150 * n, stone: 60 + 75 * n, iron: 40 + 40 * n, ember: 999, coin: 99999 };
 }
 function addRes(kind, amt) {
   const before = G.res[kind];
@@ -466,6 +480,7 @@ function addRes(kind, amt) {
       G.seen[kind] = true;
       if (kind === 'stone') discover('stone');
       if (kind === 'coin') discover('coins');
+      if (kind === 'iron') discover('iron');
       uiDirty = true;
     }
     // every whole ember is an event — the village counts them like heartbeats
@@ -700,7 +715,7 @@ function walkableTile(x, y, opt) {
   if (x < 0 || y < 0 || x >= W || y >= H) return false;
   const t = G.tiles[idx(x, y)];
   if (t.t === 'water' && !isWinter()) return false;
-  if (t.t === 'stone' || t.t === 'ruin' || LANDMARK_TILES.has(t.t)) return false;
+  if (t.t === 'stone' || t.t === 'ironseam' || t.t === 'ruin' || LANDMARK_TILES.has(t.t)) return false;
   if (OCC[idx(x, y)]) return false;
   if (!opt.dark && !isLit(x, y)) return false;
   return true;
@@ -1026,6 +1041,7 @@ function workplaceViable(b) {
   if (!b.built) return true;                 // sites always want hands
   if (b.type === 'farm') return ['till', 'sow', 'harvest'].includes(b.phase);   // a growing field needs no one
   if (b.type === 'lamplighter') return G.builds.some(t => t.type === 'torch' && t.built && !t.ruined);
+  if (b.type === 'forge') return G.res.iron >= 0.5;
   const kinds = GATHER_KINDS[b.type];
   if (!kinds) return true;
   return findGatherTile(b, kinds) != null;
@@ -1371,7 +1387,7 @@ function martialStep(v, role, dtDays, speed) {
       v.state = 'fight';
       if (v.cd <= 0) {
         v.cd = role === 'archer' ? 0.12 : 0.08;
-        target.hp -= role === 'soldier' ? 2 : 1;                 // the watch are trained to it; militia and archers are not
+        target.hp -= (role === 'soldier' ? 2 : 1) + (forged() ? 1 : 0);   // the watch are trained to it; a forged edge helps everyone
         target.hitFlash = 0.12;
         target.cd = Math.max(target.cd, 0.35);     // a blow landed breaks its rhythm
         if (role === 'archer') FX.push({ kind: 'arrow', x1: v.x, y1: v.y - 0.3, x2: target.x, y2: target.y, t: 0 });
@@ -1510,6 +1526,7 @@ function findGatherTile(b, kinds) {
 function onDeplete(ti) {
   const t = G.tiles[ti];
   if (t.t === 'tree' || t.t === 'stone') { t.t = 'grass'; t.amt = 0; }
+  else if (t.t === 'ironseam') { t.t = 'stone'; t.amt = 20; log('The red seam is worked out. Grey rock underneath, and nothing more.', '', [ti % W, Math.floor(ti / W)]); }
   else if (t.t === 'derrick') {
     t.t = 'hulk'; t.amt = 0;     // drained dry, the husk remains
     log('The derrick gives up its last warmth. The iron stays, cold now, like everything the old world left.', '', [ti % W, Math.floor(ti / W)]);
@@ -1558,6 +1575,8 @@ function gather(b, want, kinds) {
     }
     return want * 0.45;                             // open water: thinner pickings, but honest
   }
+  b.cut = t.t;
+  if (t.t === 'ironseam') want *= IRON_RATE;
   const got = Math.min(want, t.amt);
   t.amt -= got;
   if (t.amt <= 0.001) { t.amt = 0; onDeplete(b.tx); b.tx = null; }
@@ -1579,6 +1598,7 @@ function prodMult(t) {
   if (t === 'fisher' && has('nets')) m *= 1.35;
   if (t === 'hunter' && has('fletcher')) m *= 1.35;
   if (t === 'quarry' && has('quarrysongs')) m *= 1.35;
+  if (forged() && ['farm', 'forager', 'woodcutter', 'fisher', 'hunter', 'quarry'].includes(t)) m *= 1.12;
   if (G.leader) {
     const f = G.leader.focus;
     const food = ['farm', 'forager', 'fisher', 'hunter'].includes(t);
@@ -1670,7 +1690,21 @@ function produce(dtDays) {
       }
       addRes('food', 3.2 * apt * seasonHunt() * lm * Math.min(1.2, trees / 18) * prodMult('hunter') * k * dtDays);
     } else if (b.type === 'quarry') {
-      addRes('stone', gather(b, 1.25 * apt * lm * prodMult('quarry') * k * dtDays, ['stone']));
+      const got = gather(b, 1.25 * apt * lm * prodMult('quarry') * k * dtDays, ['ironseam', 'stone']);
+      addRes(b.cut === 'ironseam' ? 'iron' : 'stone', got);
+    } else if (b.type === 'forge') {
+      // the smith burns iron to keep every edge in the village keen
+      const need = FORGE_IRON * Math.min(apt, 1) * k * dtDays;
+      if (G.res.iron >= need) {
+        G.res.iron -= need;
+        G.flow.ironOut = (G.flow.ironOut || 0) + need;
+        G.forgedUntil = G.day + 3;
+        if (!G.flags.keen) {
+          G.flags.keen = true;
+          log('⚒️ The forge rings. Axes, hoes and spearheads come back from the smith with an edge that sings — the whole village works and fights the better for it.', 'disc', [b.x, b.y]);
+          discover('forge', [b.x, b.y]);
+        }
+      }
     } else if (b.type === 'delver') {
       let m = (has('delvers') ? 1.5 : 1) * (G.form && G.form.id === 'temple' ? (G.form.tier > 1 ? 1.6 : 1.3) : 1);
       addRes('ember', gather(b, 0.4 * apt * m * lm * k * dtDays, ['derrick', 'ruin']));
@@ -2201,6 +2235,119 @@ function grantRelic(loc) {
   uiDirty = true;
 }
 
+/* ---------- sites: places worth the walk, far out past the light ----------
+   Every wood hides a handful. Seen from afar (charted, or told of) they are only a question mark
+   and a rumour; only an expedition that searches there learns what they are, and what is found
+   counts only if someone carries it home. Iron seams are real rock: once the light reaches one,
+   a quarry can work it too. */
+const SITES = {
+  iron:   { name: 'Red Seam',         icon: '⛏️', hint: 'red rock showing through the moss', again: true },
+  camp:   { name: 'The Empty Camp',   icon: '⛺', hint: 'a tent ridge, and no smoke' },
+  wreck:  { name: 'The Fallen Watcher', icon: '⚙️', hint: 'something tall, lying where it fell' },
+  hermit: { name: "The Hermit's Fire", icon: '🔥', hint: 'a small light that is not ours' },
+  graves: { name: 'The Cairns',       icon: '🪦', hint: 'stones piled with care' },
+  spring: { name: 'The Warm Spring',  icon: '♨️', hint: 'steam rising off the ground', again: true },
+  cache:  { name: 'The Grey Door',    icon: '📦', hint: 'a door in a hillside, painted grey' },
+};
+const SITE_REACH = 4;                                   // how close to a site a party must search
+/* where this wood's sites lie: fixed by the seed, drawn after the map so old maps keep their shape */
+function placeSites(seedStr, tiles) {
+  const rng = mulberry32(hashSeed(seedStr + '/sites'));
+  const sites = [];
+  const ok = (x, y) => {
+    if (x < 3 || y < 3 || x > W - 4 || y > H - 4) return false;
+    const t = tiles[idx(x, y)].t;
+    if (t === 'water' || t === 'road' || t === 'ruin' || t === 'ancient' || LANDMARK_TILES.has(t)) return false;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (LANDMARK_TILES.has(tiles[idx(x + dx, y + dy)].t)) return false;
+    return sites.every(s => Math.hypot(s.x - x, s.y - y) >= 9);
+  };
+  const spot = (d0, d1) => {
+    for (let tr = 0; tr < 80; tr++) {
+      const a = rng() * Math.PI * 2, d = d0 + rng() * (d1 - d0);
+      const x = Math.round(HX + Math.cos(a) * d), y = Math.round(HY + Math.sin(a) * d);
+      if (ok(x, y)) return [x, y];
+    }
+    return null;
+  };
+  const kinds = ['camp', 'wreck', 'hermit', 'graves', 'spring', 'cache'];
+  for (let i = kinds.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [kinds[i], kinds[j]] = [kinds[j], kinds[i]]; }
+  const plan = [['iron', 19, 26], ['iron', 29, 40], ...kinds.slice(0, 4 + Math.floor(rng() * 2)).map(k => [k, 20, 42])];
+  for (const [k, d0, d1] of plan) {
+    const at = spot(d0, d1);
+    if (!at) continue;
+    const s = { id: sites.length, k, x: at[0], y: at[1], seen: false, done: false };
+    const t = tiles[idx(at[0], at[1])];
+    if (k === 'iron') { t.t = 'ironseam'; t.amt = 36; } else { t.t = 'grass'; t.amt = 0; }   // a clearing, where people once stood
+    sites.push(s);
+  }
+  return sites;
+}
+const siteKnown = s => s.told || CHART[idx(s.x, s.y)];
+/* the first time a site shows on the chart, someone points at it */
+function noticeSites() {
+  for (const s of G.sites || []) {
+    if (s.seen || !siteKnown(s)) continue;
+    s.seen = true;
+    discover('sites', [s.x, s.y]);
+    log(`🗺️ Far to the ${dirName(s.x - HX, s.y - HY)}, ${SITES[s.k].hint}. Someone marks it on the chart with a question.`, 'disc', [s.x, s.y]);
+  }
+}
+/* what a searching party finds at a site — effects that happen there happen now; the rest is carried */
+function siteFinds(s, e) {
+  const out = [], at = [s.x, s.y], n = e.members.length, here = { site: s.id };
+  const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  switch (s.k) {
+    case 'iron': {
+      const t = G.tiles[idx(s.x, s.y)];
+      if (t.t === 'ironseam' && t.amt > 0) {
+        const take = Math.min(Math.floor(t.amt), n * 4);
+        t.amt -= take;
+        if (t.amt <= 0.001) { t.amt = 0; onDeplete(idx(s.x, s.y)); }
+        if (take > 0) out.push({ res: 'iron', amt: take, text: `${take} iron, broken out of the red seam`, ...here });
+      }
+      if (!out.length) out.push({ text: 'a red seam, worked down to grey rock', ...here });
+      break;
+    }
+    case 'camp':
+      out.push({ res: 'food', amt: r(18, 36), text: 'sacks of meal hung high out of reach of animals', ...here });
+      out.push({ res: 'wood', amt: r(14, 26), text: 'a dry woodpile', ...here });
+      if (Math.random() < 0.45) out.push({ traveller: true, text: 'the last of the camp, who had stayed to see if anyone would come' });
+      else out.push({ frag: null, text: 'a diary, left on a cot' });
+      break;
+    case 'wreck':
+      addNotice(3);
+      log('🧭 Prying the fallen watcher open rings out like a bell through the trees. Something, somewhere, will have heard.', '', at);
+      out.push({ res: 'iron', amt: r(9, 14), text: 'plates of grey iron, cut from a fallen watcher', ...here });
+      out.push({ frag: 'eyes', text: 'a tag from inside its chest' });
+      break;
+    case 'hermit':
+      out.push({ tell: true, text: 'the hermit\'s directions to every strange place they know', ...here });
+      if (Math.random() < 0.5) out.push({ traveller: true, hermit: true, text: 'the hermit, who has decided they are tired of keeping a fire alone' });
+      else out.push({ res: 'ember', amt: 2, text: 'two embers from the hermit\'s own fire, pressed into their hands' });
+      break;
+    case 'graves':
+      out.push({ mood: 6, text: 'the names cut on the cairns — runaways like them, who got this far', ...here });
+      out.push({ frag: 'fire', text: 'a coal-keeper\'s clay pot, set on the tallest cairn' });
+      break;
+    case 'spring': {
+      const hurt = e.members.filter(v => v.wounds);
+      for (const v of hurt) v.wounds = 0;
+      out.push({ res: 'food', amt: r(8, 16), text: hurt.length ? `cress from the warm water — and ${hurt.map(v => v.name).join(' and ')}, healed in it` : 'cress from the warm water, and a bath', ...here });
+      if (!s.done) out.push({ mood: 4, text: 'the story of the warm spring' });
+      break;
+    }
+    case 'cache':
+      addNotice(6);
+      log('🧭 The grey door opens on a registry store. Somewhere far off, an alarm that no person hears begins to sound.', 'death', at);
+      out.push({ res: 'coin', amt: r(24, 44), text: 'a strongbox of registry scrip', ...here });
+      out.push({ res: 'iron', amt: r(6, 10), text: 'boxes of iron bolts', ...here });
+      out.push({ frag: 'registry', text: 'a ledger with a page torn out' });
+      if (Math.random() < 0.3) out.push({ relic: true, text: 'something sealed in wax and wire' });
+      break;
+  }
+  return out;
+}
+
 /* ---------- expeditions: out past the light, and — with luck — home again ----------
    The party leaves the village: they eat what they carry and walk by their own torch, charting
    as they go. Each day out has its dangers — worse at night, worse without a torch, worse the
@@ -2229,7 +2376,7 @@ function suggestParty() {
 }
 /* how much danger a plan walks into, in words */
 function expeditionRisk(plan, party) {
-  const f = party.reduce((s, v) => s + Math.max(0, fighting(v)), 0);
+  const f = party.reduce((s, v) => s + Math.max(0, fighting(v)), 0) + (forged() ? 0.25 : 0);
   const r = plan.days * 0.16 * (1 + (G.notice || 0) / 50) / (1 + f * 2) * (plan.d > 30 ? 1.3 : 1);
   return r < 0.25 ? 'Quiet roads. They should all come home.' : r < 0.55 ? 'Some danger. Most likely all come home, with a story.'
     : r < 0.9 ? 'Real danger. Someone may come back hurt — or not at all.' : 'A long way into the dark. Expect losses.';
@@ -2264,7 +2411,7 @@ function groundSpeed(x, y) {
   const t = G.tiles[idx(clamp(Math.floor(x), 0, W - 1), clamp(Math.floor(y), 0, H - 1))].t;
   if (t === 'water') return isWinter() ? 0.9 : 0.35;
   if (t === 'tree' || t === 'ancient' || t === 'berry') return 0.6;
-  if (t === 'stone' || LANDMARK_TILES.has(t)) return 0.7;
+  if (t === 'stone' || t === 'ironseam' || LANDMARK_TILES.has(t)) return 0.7;
   if (t === 'road') return 1.2;
   return 1;
 }
@@ -2272,7 +2419,7 @@ function expeditionTrouble(e) {
   const fighters = e.members.filter(v => fighting(v) > 0.12);
   const torch = e.wood > 0;
   const r = Math.random();
-  if (fighters.length && r < 0.32 + fighters.length * 0.1) {
+  if (fighters.length && r < 0.32 + fighters.length * 0.1 + (forged() ? 0.1 : 0)) {
     const who = choice(fighters);
     log(`🧭 Out in the ${e.dir}ern dark, something came for the party's light. ${who.name} drove it off.`, '', [Math.floor(e.x), Math.floor(e.y)]);
     if (Math.random() < 0.4) e.found.push({ res: 'coin', amt: 1 + Math.floor(Math.random() * 3), text: 'a watcher\'s scrap' });
@@ -2295,13 +2442,22 @@ function expeditionTrouble(e) {
 function searchFinds(e) {
   const out = [];
   const dist = Math.hypot(e.tx - HX, e.ty - HY), far = Math.min(1, dist / 36);
+  for (const s of G.sites || []) {
+    if (Math.hypot(s.x - e.tx, s.y - e.ty) > SITE_REACH || (s.done && !SITES[s.k].again)) continue;
+    chartMark(s.x + 0.5, s.y + 0.5, 2.5);
+    out.push(...siteFinds(s, e));
+  }
   for (let y = Math.max(0, e.ty - EXP_REACH); y <= Math.min(H - 1, e.ty + EXP_REACH); y++)
     for (let x = Math.max(0, e.tx - EXP_REACH); x <= Math.min(W - 1, e.tx + EXP_REACH); x++) {
       if ((x - e.tx) ** 2 + (y - e.ty) ** 2 > EXP_REACH * EXP_REACH) continue;
       const i = idx(x, y), t = G.tiles[i];
       const lm = LANDMARKS.find(l => l[0] === t.t);
       if (lm && !G.lore.includes(lm[1]) && !out.some(f => f.lore === lm[1])) out.push({ lore: lm[1], at: [x, y], frag: lm[2], text: LORE[lm[1]].t.toLowerCase() });
-      if ((t.t === 'ruin' || t.t === 'derrick') && t.amt > 0) {
+      if (t.t === 'ironseam' && t.amt > 0 && !(G.sites || []).some(s => s.x === x && s.y === y && Math.hypot(x - e.tx, y - e.ty) <= SITE_REACH)) {
+        const take = Math.min(Math.floor(t.amt), e.members.length * 4);
+        t.amt -= take; if (t.amt <= 0.001) { t.amt = 0; onDeplete(i); }
+        if (take > 0) out.push({ res: 'iron', amt: take, text: `${take} iron from a red seam` });
+      } else if ((t.t === 'ruin' || t.t === 'derrick') && t.amt > 0) {
         const take = Math.min(t.amt, t.t === 'derrick' ? 2 : 1 + Math.floor(Math.random() * 2));
         t.amt -= take;
         if (t.amt <= 0.001) { t.amt = 0; onDeplete(i); }
@@ -2343,8 +2499,19 @@ function returnExpedition(e) {
     else if (f.lore) { discover(f.lore, f.at); if (f.frag) findFragment(f.frag, f.at); brought.push(f.text); }
     else if (f.relic) grantRelic(at);
     else if (f.frag !== undefined) findFragment(f.frag, at);
-    else if (f.traveller) { const v = spawnVillager(); v.x = HX + 1; v.y = HY + 1; brought.push('a stranger'); log(`${v.name} ${v.family} came home with the party — ${f.text}.`, '', at); }
+    else if (f.traveller) { const v = spawnVillager(); v.x = HX + 1; v.y = HY + 1; if (f.hermit) v.past = 'Kept a fire alone in the deep wood for eleven years. Knows the way to everywhere, and says so.'; brought.push('a stranger'); log(`${v.name} ${v.family} came home with the party — ${f.text}.`, '', at); }
+    if (f.mood) G.happy = clamp(G.happy + f.mood, 0, 100);
+    if (f.tell) for (const s of G.sites || []) s.told = true;
+    if (f.site != null) {
+      const s = (G.sites || [])[f.site];
+      if (s && !s.done) {
+        s.done = true;
+        discover('site_' + s.k, [s.x, s.y]);
+        track('site', { k: s.k });
+      }
+    }
   }
+  if (e.found.some(f => f.tell)) { noticeSites(); log('🗺️ The hermit\'s directions go onto the chart: every strange place in the wood, each with a question mark.', 'disc', at); }
   addRes('food', Math.floor(Math.max(0, e.food))); addRes('wood', Math.floor(Math.max(0, e.wood)));
   const names = e.members.map(v => v.name).join(', ');
   log(`🧭 ${names} ${e.members.length === 1 ? 'is' : 'are'} home from the ${e.dir}${e.lostNames.length ? ` — without ${e.lostNames.join(' and ')}` : ''}. They bring ${e.found.map(f => f.text).join('; ')}.`, e.lostNames.length ? 'death' : 'ember', at);
@@ -2559,6 +2726,7 @@ const TRADE_GOODS = {
   wood:  { unit: 20, base: 5 },
   stone: { unit: 10, base: 6 },
   ember: { unit: 1,  base: 11 },
+  iron:  { unit: 5,  base: 9 },
 };
 function tradeFair() {
   let f = hasRelic('scale') ? 1.2 : 1;
@@ -2992,6 +3160,8 @@ function watcherAtTheEdge() {
     ]);
 }
 function onNewDay(n) {
+  noticeSites();
+  if (G.flags.keen && !forged()) { G.flags.keen = false; log('The village\'s edges have gone dull. The forge is cold — it wants a smith, and iron.', '', [HX, HY]); }
   const sprouts = G.leader && G.leader.focus === 'wildwarden' ? 240 : 150;
   for (let i = 0; i < sprouts; i++) {
     const x = 1 + Math.floor(Math.random() * (W - 2));
@@ -3321,8 +3491,8 @@ function newGame(seedStr) {
   nextId = 1;
   G = {
     seedStr, day: 0.27, lastDay: 0, speed: 1,
-    res: { food: 90, wood: 80, stone: 0, ember: 0, coin: 0 },
-    seen: { stone: false, ember: false, coin: false },
+    res: { food: 90, wood: 80, stone: 0, ember: 0, coin: 0, iron: 0 },
+    seen: { stone: false, ember: false, coin: false, iron: false },
     hearth: { level: 1 },
     fire: { fuel: FUEL_MAX, lit: true },
     form: null, leader: null, electionDue: 0,
@@ -3348,6 +3518,7 @@ function newGame(seedStr) {
     a.spouse = b.id; b.spouse = a.id; a.bearer = true;
   }
   G.biome = biomeOf(seedStr);
+  G.sites = placeSites(seedStr, G.tiles);
   G.vid = Math.random().toString(36).slice(2, 10);
   log('Three pairs — six souls who trusted each other enough to run — light a fire in the unmapped wood. The Hearth is born, and the registry will never find it.');
   log(`This is ${BIOMES[G.biome].name} — ${BIOMES[G.biome].blurb}.`);
@@ -3394,6 +3565,9 @@ function deserialize(raw) {
     }
     G.frags = G.frags || [];
     G.expeditions = G.expeditions || [];
+    if (!Number.isFinite(G.res.iron)) G.res.iron = 0;
+    if (G.seen.iron == null) G.seen.iron = G.res.iron > 0;
+    if (!Array.isArray(G.sites)) G.sites = placeSites(G.seedStr || 'old', G.tiles);   // older woods: their sites were always there
     chartFromString(G.chart); delete G.chart;               // the chart lives in CHART while playing
     // older saves predate fuel, hit points and monster breeds
     for (const b of G.builds) {
