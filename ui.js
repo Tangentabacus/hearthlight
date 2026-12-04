@@ -1647,10 +1647,10 @@ function treeSeasonNow() {
 }
 function treeFor(t, h, now, still) {
   const m = mix32(h), size = t.amt < 4 ? 0 : t.amt < 8 ? 1 : 2, shape = m % 3;
-  const frame = still ? 0 : Math.floor(now / 620 + (m % 97) / 13) % 4;
+  const frame = still ? 0 : Math.floor(now / 560 + (m % 97) / 11) % 8;
   const S = treeSeason, pine = (m % 1000) / 1000 < (PINE_SHARE[G.biome] || 0.3);
   const bare = !pine && (S.leaf == null || (S.turning && (m % 3)));
-  const key = ((((pine ? 1 : bare ? 2 : 3 + S.leaf) * 3 + size) * 3 + shape) * 2 + (S.snow ? 1 : 0)) * 4 + frame;
+  const key = ((((pine ? 1 : bare ? 2 : 3 + S.leaf) * 3 + size) * 3 + shape) * 2 + (S.snow ? 1 : 0)) * 8 + frame;
   let sp = TREE_MEMO.get(key);
   if (!sp) {
     sp = pine ? pineSprite(size, shape, S.snow, frame) : bare ? bareSprite(size, shape, S.snow) : treeSprite(S.leaf, size, shape, frame);
