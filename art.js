@@ -143,7 +143,15 @@ const LEAF_SETS = [                                  // spring, summer, autumn â
   ['#c07a2a', '#b0502a', '#c8a03a', '#9a6a2a'],
 ];
 const BARK = '#6b4a2e';
-/* broadleaf: a cluster of leaf-clumps, each lit on its own; season 0-2, size 0-2, shape 0-2, frame 0-3 sway */
+/* wind in a crown: a slow lean with the breeze and a small recoil, in half-steps. The tip moves
+   first; the middle of the crown follows only at the height of a gust, so the tree bends, not slides */
+const SWAY = [0, 1, 2, 1, 0, 0, -1, 0];
+function bend(pb, yTip, yMid, frame) {
+  const s = SWAY[frame % SWAY.length], d = Math.sign(s);
+  if (Math.abs(s) >= 1) pb.shiftRows(0, yTip, d);
+  if (Math.abs(s) >= 2) pb.shiftRows(yTip + 1, yMid, d);
+}
+/* broadleaf: a cluster of leaf-clumps, each lit on its own; season 0-2, size 0-2, shape 0-2, frame 0-7 sway */
 function treeSprite(season, size, shape, frame) {
   return spr(`tree${season}.${size}.${shape}.${frame}`, () => {
     const W = 24, H = 28, cx = 12, base = 26, pb = new PB(W, H), rnd = srand('tree' + shape + size);
@@ -165,7 +173,7 @@ function treeSprite(season, size, shape, frame) {
       else if (c === leaf.d && rnd() < 0.1) pb.set(x, y, leaf.d2);
     }
     pb.outline(leaf.o);
-    pb.shiftRows(0, Math.floor(cy), [0, 1, 0, -1][frame]);         // the wind takes the crown, not the trunk
+    bend(pb, Math.floor(cy - R * 0.45), Math.floor(cy), frame);      // the wind takes the crown, not the trunk
     return { pb, ax: cx, ay: base };
   });
 }
@@ -213,7 +221,7 @@ function pineSprite(size, shape, snow, frame) {
       }
     }
     pb.outline(nd.o);
-    pb.shiftRows(0, apex + 3, [0, 1, 0, -1][frame]);
+    bend(pb, apex + 2, -1, frame);                                  // a pine is stiff: only its tip gives
     return { pb, ax: cx, ay: base };
   });
 }
