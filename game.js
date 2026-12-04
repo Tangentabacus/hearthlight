@@ -507,9 +507,15 @@ function log(msg, cls, loc) {
   G.logSeq = (G.logSeq || 0) + 1;
   uiDirty = true;
 }
+/* the play journal: the simulation announces what happened; the interface (if any) keeps a tally */
+function track(ev, data) {
+  if (typeof journalTrack !== 'function') return;
+  try { journalTrack(ev, data || {}); } catch (e) { /* a tally must never break the game */ }
+}
 function discover(id, loc) {
   if (!LORE[id] || G.lore.includes(id)) return;
   G.lore.push(id);
+  track('lore', { id });
   log(`✦ ${LORE[id].t} — ${LORE[id].x}`, 'disc', loc);
 }
 
@@ -894,6 +900,7 @@ function kill(v, reason, loreId) {
   discover(loreId || 'first-death');
   G.mourning = G.day + 5;
   G.deathCount = (G.deathCount || 0) + 1;
+  track('death', { reason });
   if (G.leader && G.leader.id === v.id) { G.leader = null; G.electionDue = G.day + 4; }
   G.homesDirty = true;
   sfx('bell');
@@ -961,6 +968,7 @@ function lastFewCheck() {
 function loseGame(how) {
   if (G.lost) return;
   G.lost = { how, day: G.day };
+  track('end', { how });
   G.fire.lit = false; G.fire.fuel = 0;
   log(how === 'overrun'
     ? '🌑 The watchers stand in the cold ring of hearthstones, and the ring is theirs now. Whoever is left scatters into the dark, one by one, and is not counted again. The fire is not rekindled.'
@@ -1835,6 +1843,7 @@ function updateNotice() {
   G.noticeTrend = g - n;                                      // which way the file is moving
   const after = noticeTier();
   if (after !== before) {
+    track('notice', { tier: after });
     if (after >= 1) discover('notice', [HX, HY]);
     log(`👁 ${NOTICE_TIERS[after].line}`, after > before ? 'death' : 'ember', [HX, HY]);
     uiDirty = true;
@@ -1924,6 +1933,7 @@ function updateRaid() {
   watchRaid();
   if (!R.spawned && G.day >= R.at) {
     R.spawned = true;
+    track('raid', { size: R.size, warned: R.warned || 0 });
     R.deaths0 = G.deathCount || 0; R.ruins0 = G.ruinCount || 0;
     for (let i = 0; i < R.size; i++) spawnMonster(null, { ang: R.ang + (Math.random() - 0.5) * 0.7, raid: R.id, quiet: i > 0 });
     if (R.warned) log(`⚔️ They come out of the ${raidDir()}, as foretold — ${R.size} of them.`, 'death', raidEdge());
@@ -1942,6 +1952,7 @@ function updateRaid() {
     }
     G.raid = null;
     G.raidNext = G.day + raidInterval();
+    track('raid_end', { deaths, ruins });
     uiDirty = true;
   }
 }
@@ -2167,6 +2178,7 @@ function updateMonsters(dtDays) {
     if (G.fire.lit) {
       G.siege.done = true;
       G.won = true;
+      track('end', { how: 'victory' });
       log('🌅 DAWN. The fire stands. The dark recedes — further than it has ever gone — and does not return the next night, or the next. They will tell of this village in lands you will never see.', 'ember', [HX, HY]);
       sfx('win');
       showVictory();
@@ -2239,6 +2251,7 @@ function launchExpedition(memberIds, tx, ty, provisionId) {
   };
   G.expeditions = G.expeditions || [];
   G.expeditions.push(e);
+  track('expedition', { n: party.length, dist: Math.round(plan.d), prov: provisionId });
   G.homesDirty = true;
   assignJobs();
   discover('expeditions', [HX, HY]);
@@ -2315,6 +2328,7 @@ function searchFinds(e) {
 }
 function returnExpedition(e) {
   G.expeditions = G.expeditions.filter(x => x !== e);
+  track('expedition_home', { lost: e.lostNames.length, finds: e.found.length });
   for (const v of e.members) {
     v.x = HX + 0.5 + Math.cos(v.seat) * 2; v.y = HY + 0.5 + Math.sin(v.seat) * 2;
     v.state = 'idle'; v.dx = null; v.path = null;
@@ -2343,6 +2357,7 @@ function updateExpeditions(dtDays) {
     const n = e.members.length;
     if (!n) {
       G.expeditions = G.expeditions.filter(x => x !== e);
+      track('expedition_lost', {});
       log(`🕯️ The light to the ${e.dir} went out, and did not come back. Whatever they found, the dark has it now.`, 'death', [Math.floor(e.x), Math.floor(e.y)]);
       lastFewCheck();
       continue;
@@ -3123,6 +3138,7 @@ function feedHearth() {
   const oldR = lightR();
   G.res.ember -= c;
   G.hearth.level++;
+  track('hearth', { level: G.hearth.level });
   log(`🔥 The Hearth swells to level ${G.hearth.level}. The light pushes outward.`, '', [HX, HY]);
   revealNotables(oldR, lightR());
   const unlocked = Object.values(BUILDS).filter(b => b.unlock === G.hearth.level).map(b => b.name);
@@ -3152,6 +3168,7 @@ function chooseForm() {
       n: `${f.emoji} ${f.name}`, d: f.desc,
       fn() {
         G.form = { id, tier: 1 };
+        track('form', { id });
         log(`${f.emoji} The fire is housed. It is ${f.name} now — and it always will be.`, 'ember', [HX, HY]);
         sfx('win');
         uiDirty = true;
@@ -3188,6 +3205,7 @@ function tryPlace(type, x, y) {
   for (const [k, v] of Object.entries(costOf(type))) { G.res[k] -= v; G.flow[k + 'Out'] = (G.flow[k + 'Out'] || 0) + v; }
   G.builds.push({ id: nextId++, type, x, y, tx: null, halt: false, growth: 0, crop: 0, lvl: 1, built: false, progress: 0, bornAt: G.day, maxCrew: null, rush: false, phase: null });
   rebuildOcc();
+  track('build', { type });
   log(`Scaffolding rises for a ${BUILDS[type].name}.`, '', [x, y]);
   discover('construction', [x, y]);
   assignJobs();
@@ -3206,6 +3224,7 @@ function upgradeBuilding(b) {
   if (!canAfford(cost)) return;
   for (const [k, v] of Object.entries(cost)) { G.res[k] -= v; G.flow[k + 'Out'] = (G.flow[k + 'Out'] || 0) + v; }
   b.lvl = 2;
+  track('upgrade', { type: b.type });
   log(`The ${BUILDS[b.type].name} is rebuilt, wiser. ★`, '', [b.x, b.y]);
   discover('upgrade', [b.x, b.y]);
   G.homesDirty = true;
@@ -3329,10 +3348,12 @@ function newGame(seedStr) {
     a.spouse = b.id; b.spouse = a.id; a.bearer = true;
   }
   G.biome = biomeOf(seedStr);
+  G.vid = Math.random().toString(36).slice(2, 10);
   log('Three pairs — six souls who trusted each other enough to run — light a fire in the unmapped wood. The Hearth is born, and the registry will never find it.');
   log(`This is ${BIOMES[G.biome].name} — ${BIOMES[G.biome].blurb}.`);
   discover('theflight');
   discover('fire-hunger');
+  track('village', { biome: G.biome });
   assignHomes(); assignJobs();
   chartReveal();
   buildMode = null; selected = null; uiMode = null;

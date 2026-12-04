@@ -49,6 +49,155 @@ let settings = { sound: true };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SAVE_PREFIX + 'settings') || '{}')); } catch (e) {}
 function saveSettings() { try { localStorage.setItem(SAVE_PREFIX + 'settings', JSON.stringify(settings)); } catch (e) {} }
 
+/* ---------- the play journal, and field reports ----------
+   An anonymous tally kept in this browser: how often and how long the game is played, how far each
+   village gets and how it ends, what gets built, sent and survived, when each milestone first came,
+   and where play last stopped. No names, no seeds, no times finer than a date. Nothing leaves the
+   browser unless the player sends it — as a public GitHub issue they read before submitting. A
+   nightly GitHub Action turns those issues into the public stats page (see tools/build-stats.cjs). */
+const JOURNAL_KEY = SAVE_PREFIX + 'journal';
+const today = () => new Date().toISOString().slice(0, 10);
+let J = null;
+function journalLoad() {
+  try { J = JSON.parse(localStorage.getItem(JOURNAL_KEY) || 'null'); } catch (e) { J = null; }
+  if (!J || J.v !== 1) J = { v: 1, id: 'p' + Math.random().toString(36).slice(2, 10), since: today(), sessions: 0, playSec: 0, openSec: 0, lens: [], days: [], speed: { 0: 0, 1: 0, 3: 0, 8: 0 }, villages: [], firsts: {}, counts: {}, stop: null, errors: { n: 0, last: '' }, reports: 0 };
+}
+function journalSave() { if (J && settings.reports !== false) try { localStorage.setItem(JOURNAL_KEY, JSON.stringify(J)); } catch (e) {} }
+let sessionSec = 0;
+function journalSessionStart() {
+  if (settings.reports === false) return;
+  J.sessions++;
+  if (!J.days.includes(today())) { J.days.push(today()); if (J.days.length > 120) J.days.shift(); }
+  journalSave();
+}
+/* the village being played now, keyed by an anonymous id the save carries */
+function villageRec() {
+  if (!G) return null;
+  if (!G.vid) G.vid = Math.random().toString(36).slice(2, 10);
+  let r = J.villages.find(v => v.vid === G.vid);
+  if (!r) {
+    r = { vid: G.vid, biome: G.biome, on: today(), min: 0, days: 0, lvl: 1, pop: pop(), end: null, year: 1, notice: 0, ex: [0, 0, 0], raids: 0, deaths: 0, built: {}, gifts: [], form: null };
+    J.villages.push(r);
+    if (J.villages.length > 12) J.villages.shift();
+  }
+  return r;
+}
+const first = key => { if (J.firsts[key] == null) J.firsts[key] = Math.round(J.playSec / 60); };
+const bump = (o, k, n) => { o[k] = (o[k] || 0) + (n || 1); };
+function journalTrack(ev, d) {
+  if (!J || settings.reports === false) return;
+  const r = G ? villageRec() : null;
+  switch (ev) {
+    case 'village': bump(J.counts, 'villages'); break;
+    case 'load': bump(J.counts, 'loads'); break;
+    case 'hearth': if (r) r.lvl = Math.max(r.lvl, d.level); first('hearth' + d.level); break;
+    case 'build': if (r) bump(r.built, String(d.type).slice(0, 16)); first('build'); break;
+    case 'upgrade': bump(J.counts, 'upgrades'); break;
+    case 'lore': bump(J.counts, 'lore'); break;
+    case 'gift': if (r && r.gifts.length < 20) r.gifts.push(String(d.id).slice(0, 16)); break;
+    case 'form': if (r) r.form = d.id; break;
+    case 'expedition': if (r) r.ex[0]++; first('expedition'); bump(J.counts, d.dist > 30 ? 'exFar' : d.dist > 18 ? 'exMid' : 'exNear'); break;
+    case 'expedition_home': if (r) r.ex[1]++; break;
+    case 'expedition_lost': if (r) r.ex[2]++; break;
+    case 'raid': if (r) r.raids++; first('raid'); if (d.warned) bump(J.counts, 'raidsWarned'); break;
+    case 'raid_end': if (d.deaths) bump(J.counts, 'raidDeaths', d.deaths); break;
+    case 'notice': if (r) r.notice = Math.max(r.notice, d.tier); first('notice' + d.tier); break;
+    case 'death': if (r) r.deaths++; first('death'); bump(J.counts, 'death:' + String(d.reason).slice(0, 40)); break;
+    case 'end': if (r) { r.end = d.how; r.year = yearNum(); } first('end_' + d.how); break;
+    case 'chart': bump(J.counts, 'chart'); break;
+    case 'error': J.errors.n++; J.errors.last = String(d.msg || '').slice(0, 140); break;
+  }
+  journalSave();
+}
+/* every frame: time open, time actually playing, at which speed; the village's progress */
+let journalSaveT = 0;
+function journalTick(dt) {
+  if (!J || settings.reports === false || document.hidden) return;
+  J.openSec += dt; sessionSec += dt;
+  if (G) {
+    J.speed[frozen ? 0 : G.speed] = (J.speed[frozen ? 0 : G.speed] || 0) + dt;
+    if (!frozen && !G.lost) {
+      J.playSec += dt;
+      const r = villageRec();
+      r.min += dt / 60; r.days = Math.floor(G.day); r.year = yearNum(); r.pop = Math.max(r.pop, pop()); r.lvl = Math.max(r.lvl, G.hearth.level);
+      r.notice = Math.max(r.notice, noticeTier());
+    }
+  }
+  journalSaveT += dt;
+  if (journalSaveT > 20) { journalSaveT = 0; journalSnapshot(); journalSave(); }
+}
+/* where play stood the last time it stopped — the most honest answer to "where do people quit?" */
+function journalSnapshot() {
+  if (!G || !J) return;
+  J.stop = { day: Math.floor(G.day), year: yearNum(), lvl: G.hearth.level, pop: pop(), notice: noticeTier(), lost: G.lost ? G.lost.how : null, min: Math.round(J.playSec / 60) };
+}
+function journalStop() {
+  if (!J || settings.reports === false) return;
+  journalSnapshot();
+  if (sessionSec > 5) { J.lens.push(Math.round(sessionSec)); if (J.lens.length > 40) J.lens.shift(); }
+  sessionSec = 0;
+  journalSave();
+}
+/* the report: a short human summary, then the same facts as data */
+function fieldReport() {
+  journalSnapshot();
+  const med = a => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+  const data = {
+    v: 1, game: ($('gameversion').textContent.match(/v[\d.]+/) || ['?'])[0], id: J.id, since: J.since, sent: today(),
+    sessions: J.sessions, days: J.days.length, playMin: Math.round(J.playSec / 60), openMin: Math.round(J.openSec / 60), medSessionMin: Math.round(med(J.lens) / 6) / 10,
+    speed: Object.fromEntries(Object.entries(J.speed).map(([k, v]) => [k, Math.round(v / 60)])),
+    firsts: J.firsts, counts: J.counts, stop: J.stop, errors: J.errors,
+    villages: J.villages.slice(-6).map(v => ({ biome: v.biome, on: v.on, min: Math.round(v.min), days: v.days, lvl: v.lvl, pop: v.pop, end: v.end, year: v.year, notice: v.notice, ex: v.ex, raids: v.raids, deaths: v.deaths, built: v.built, gifts: v.gifts, form: v.form })),
+  };
+  const best = J.villages.reduce((m, v) => Math.max(m, v.lvl), 1);
+  const ends = J.villages.filter(v => v.end).map(v => v.end);
+  const title = `Field report · ${data.sessions} session${data.sessions === 1 ? '' : 's'} · ${(data.playMin / 60).toFixed(1)}h played · best Hearth ${best}`;
+  const body = [
+    '_Sent from inside Hearthlight. Anonymous: a random id, dates without times, no names or seeds. Read it over, then press Submit._',
+    '',
+    `- **Played:** ${data.sessions} sessions over ${data.days} day(s), ${data.playMin} min of play (median session ${data.medSessionMin} min)`,
+    `- **Villages:** ${J.villages.length} started, best Hearth level ${best}${ends.length ? `, ended by ${ends.join(', ')}` : ''}`,
+    `- **Last stopped at:** ${data.stop ? `year ${data.stop.year}, day ${data.stop.day}, Hearth ${data.stop.lvl}, ${data.stop.pop} people` : '—'}`,
+    `- **Errors seen:** ${data.errors.n}`,
+    '',
+    '```json',
+    JSON.stringify(data),
+    '```',
+  ].join('\n');
+  return { title, body, data };
+}
+function reportRepo() {
+  const h = location.hostname, seg = location.pathname.split('/').filter(Boolean)[0];
+  return h.endsWith('.github.io') && seg ? `${h.split('.')[0]}/${seg}` : 'Tangentabacus/hearthlight';
+}
+function sendFieldReport() {
+  if (!J || settings.reports === false) return;
+  const { title, body } = fieldReport();
+  const url = `https://github.com/${reportRepo()}/issues/new?template=field-report.md&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  J.reports++; journalSave();
+  window.open(url, '_blank', 'noopener');
+}
+function showJournal() {
+  const { body } = fieldReport();
+  showChoice('📜 What a field report contains', '', [{ n: 'Close', d: 'Nothing is sent unless you press Send.', fn() {} }]);
+  const pre = document.createElement('pre');
+  pre.className = 'jpre';
+  pre.textContent = body;
+  $('choicetext').textContent = '';
+  $('choicetext').appendChild(pre);
+}
+function refreshJournalRow() {
+  const on = settings.reports !== false;
+  $('jtoggle').textContent = on ? 'On' : 'Off';
+  $('jsummary').textContent = on && J ? `${J.sessions} session${J.sessions === 1 ? '' : 's'} · ${(J.playSec / 3600).toFixed(1)}h played · ${J.reports ? `${J.reports} sent` : 'none sent yet'}` : 'Off — nothing is recorded';
+  $('jsend').disabled = !on; $('jview').disabled = !on;
+}
+journalLoad();
+window.addEventListener('error', e => journalTrack('error', { msg: (e.message || '') + (e.filename ? ' @' + e.filename.split('/').pop() + ':' + e.lineno : '') }));
+window.addEventListener('pagehide', journalStop);
+document.addEventListener('visibilitychange', () => { if (document.hidden) journalStop(); });
+
+
 /* ---------- sound: one-shots + a living ambient bed ---------- */
 let AC = null, amb = null;
 function ac() {
@@ -184,6 +333,7 @@ function showGiftModal() {
     el.onclick = () => {
       if (p.instant) { addRes('food', 30); addRes('wood', 30); }
       else G.perks.push(p.id);
+      journalTrack('gift', { id: p.instant ? 'plenty' : p.id });
       G.giftPending = false;
       log(`Gift chosen: ${p.name}.`);
       hideModal('giftmodal');
@@ -219,7 +369,8 @@ function showVictory() {
   const deaths = G.log.filter(e => e.cls === 'death').length;
   showChoice('🌅 THE ETERNAL FLAME',
     `Year ${yearNum()}. ${pop()} souls. ${G.relics.length} relics recovered, ${(G.frags || []).length} of ${FRAGMENTS.length} pages of the world before, ${G.lore.length} truths learned, ${deaths} losses endured.${(G.frags || []).includes('f5') ? ' The keepers would have known this fire. In a way, they lit it.' : ''} The fire your six travellers lit will never go out. The chronicle is complete — and the village goes on.`,
-    [{ n: 'Keep playing', d: 'There is always another spring.', fn() {} }]);
+    [{ n: 'Keep playing', d: 'There is always another spring.', fn() {} },
+     ...(settings.reports !== false ? [{ n: 'Send a field report', d: 'Tell the keepers how this village went. Anonymous; you read it before it is sent.', fn() { sendFieldReport(); } }] : [])]);
 }
 
 /* ---------- the chart: a hide map in charcoal and ochre ----------
@@ -350,6 +501,7 @@ function drawChart() {
 }
 function openChart() {
   if (!G || modalOpen) return;
+  journalTrack('chart', {});
   chartPicking = false; $('chartcanvas').classList.remove('picking'); $('sendexbtn').textContent = '🧭 Send an expedition';
   chartReveal();
   discover('chart', [HX, HY]);
@@ -373,6 +525,7 @@ function showDefeat() {
     [
       { n: 'Begin again', d: 'A new fire, in a new wood.', fn() { resetViewState(); newGame(randomSeed()); zoomTarget = cam.z; $('chronpanel').classList.add('hidden'); saveTo('auto'); } },
       { n: 'Look upon what remains', d: 'Stay a while. The chronicle is still yours to read; ⚙ starts a new village.', fn() {} },
+      ...(settings.reports !== false ? [{ n: 'Send a field report', d: 'Tell the keepers how this village went — anonymous, and you read it before it is sent.', fn() { sendFieldReport(); setTimeout(showDefeat, 50); } }] : []),
     ]);
 }
 
@@ -738,6 +891,7 @@ function refreshBubble() {
 function refreshSlots() {
   $('setseed').textContent = G ? `${G.seedStr} (${BIOMES[G.biome] ? BIOMES[G.biome].name : ''})` : '—';
   $('soundtoggle').textContent = settings.sound ? 'On' : 'Off';
+  refreshJournalRow();
   let html = '';
   for (const slot of ['1', '2', '3']) {
     const info = slotInfo(slot);
@@ -2087,6 +2241,7 @@ function frame(t) {
         cam.z = nz;
       }
       if (!frozen) updateParticles(dt);
+      journalTick(dt);
       ambientUpdate(dt, t);
       pushToasts();
       if (statusTimer > 0) { statusTimer -= dt; if (statusTimer <= 0) $('statusbar').textContent = ''; }
@@ -2099,6 +2254,7 @@ function frame(t) {
   } catch (err) {
     // one bad frame must never freeze the world
     console.error('frame error:', err);
+    journalTrack('error', { msg: String(err && err.message) });
   }
   requestAnimationFrame(frame);
 }
@@ -2194,6 +2350,13 @@ $('exgo').onclick = () => {
 $('sendexbtn').onclick = startExpeditionPick;
 
 $('soundtoggle').onclick = () => { settings.sound = !settings.sound; saveSettings(); refreshSlots(); };
+$('jtoggle').onclick = () => {
+  settings.reports = settings.reports === false;          // off → on, on → off
+  if (settings.reports === false) { try { localStorage.removeItem(JOURNAL_KEY); } catch (e) {} journalLoad(); }
+  saveSettings(); refreshSlots();
+};
+$('jsend').onclick = sendFieldReport;
+$('jview').onclick = () => { hideModal('settingsmodal'); showJournal(); };
 $('buildbtn').onclick = () => { $('buildpop').classList.toggle('hidden'); sfx('click'); };
 $('chronbtn').onclick = () => {
   const p = $('chronpanel');
@@ -2243,10 +2406,13 @@ function afterLoad() {
   uiDirty = true;
 }
 $('newgamebtn').onclick = () => { hideModal('settingsmodal'); showIntro(true); };
+let sessionCounted = false;
+const enterPlay = () => { if (!sessionCounted) { sessionCounted = true; journalSessionStart(); } };
 $('continuebtn').onclick = () => {
   if (loadFrom('auto')) {
     hideModal('intromodal');
     afterLoad();
+    enterPlay(); journalTrack('load', { how: 'continue' });
   }
 };
 $('newvillagebtn').onclick = () => {
@@ -2264,6 +2430,7 @@ $('beginbtn').onclick = () => {
   zoomTarget = cam.z;
   $('chronpanel').classList.add('hidden');
   saveTo('auto');
+  enterPlay();
 };
 $('slotrows').addEventListener('click', e => {
   const sv = e.target.dataset && e.target.dataset.save;
@@ -2271,7 +2438,7 @@ $('slotrows').addEventListener('click', e => {
   if (sv) { saveTo(sv); refreshSlots(); sfx('click'); }
   if (ld && loadFrom(ld)) {
     hideModal('settingsmodal');
-    afterLoad(); sfx('click');
+    afterLoad(); sfx('click'); journalTrack('load', { how: 'slot' });
   }
 });
 $('exportbtn').onclick = async () => {
@@ -2282,6 +2449,7 @@ $('importbtn').onclick = async () => {
   try {
     const raw = await navigator.clipboard.readText();
     if (deserialize(raw)) {
+      journalTrack('load', { how: 'import' });
       hideModal('settingsmodal');
       afterLoad();
       setStatus('Save loaded from clipboard.');
