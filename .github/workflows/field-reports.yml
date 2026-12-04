@@ -1,0 +1,74 @@
+# Turns anonymous field reports (issues labelled field-report, opened from inside the game)
+# into the public stats page at /stats/. Reports are untrusted input: tools/build-stats.cjs
+# clamps every number, reduces every word to a safe alphabet, and escapes all output.
+name: Field reports
+
+on:
+  issues:
+    types: [opened, labeled]
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  pages: write
+
+concurrency:
+  group: field-reports
+  cancel-in-progress: false
+
+jobs:
+  stats:
+    if: github.event_name != 'issues' || contains(github.event.issue.labels.*.name, 'field-report')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Collect field reports
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, labels: 'field-report', state: 'all', per_page: 100,
+            });
+            const reports = [];
+            for (const issue of issues) {
+              const m = /```json\s*([\s\S]*?)```/.exec(issue.body || '');
+              let data = null;
+              if (m) { try { data = JSON.parse(m[1]); } catch (e) { data = null; } }
+              if (data) reports.push({ issue: issue.number, at: issue.created_at.slice(0, 10), data });
+              if (issue.state === 'open') {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number,
+                  body: data
+                    ? 'Recorded. Thank you for keeping the fire — this report is now part of what the keepers have learned: ' +
+                      `https://${context.repo.owner.toLowerCase()}.github.io/${context.repo.repo}/stats/`
+                    : 'This doesn\'t look like a report sent from the game, so it wasn\'t counted. Send one from ⚙ Settings → Send a field report.',
+                });
+                await github.rest.issues.update({ owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number, state: 'closed' });
+              }
+            }
+            fs.writeFileSync('reports.json', JSON.stringify(reports));
+            core.info(`${reports.length} reports collected`);
+
+      - name: Build the stats page
+        run: node tools/build-stats.cjs reports.json stats
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "hearthlight-keeper"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add stats
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git commit -m "Update field report stats"
+          git push
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" || true

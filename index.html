@@ -108,6 +108,11 @@
   .exprov button.on{border-color:var(--ember); background:rgba(240,168,67,.12);}
   .exprov small{display:block; color:var(--dim); font-size:11px;}
   #villagehud .exrow{color:#d8b878; pointer-events:auto; cursor:pointer;}
+  /* field reports */
+  .jnote{color:var(--dim); font-size:12px; line-height:1.45; margin:4px 0 6px;}
+  .jnote a{color:var(--ember);}
+  .jpre{white-space:pre-wrap; word-break:break-word; font-size:11px; line-height:1.4; color:#cbbf9f; background:rgba(0,0,0,.25);
+    border:1px solid var(--line); border-radius:6px; padding:8px; max-height:50vh; overflow-y:auto; text-align:left;}
   #buildpop{position:fixed; bottom:76px; right:14px; z-index:12; width:300px; max-width:calc(100vw - 28px);
     max-height:60vh; overflow-y:auto; background:var(--panel); border:1px solid var(--line); border-radius:12px;
     padding:10px; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);}
@@ -239,7 +244,7 @@
 <div class="hud" id="villagehud"></div>
 
 <div id="statusbar"></div>
-<div id="gameversion" aria-label="Game version">Hearthlight · v2026.12.03.8</div>
+<div id="gameversion" aria-label="Game version">Hearthlight · v2026.12.03.9</div>
 <div id="toasts"></div>
 
 <div class="hud" id="hearthhud">
@@ -353,6 +358,10 @@
     <h2>⚙ Settings & Saves</h2>
     <div class="setrow"><span>Sound</span><button class="btn" id="soundtoggle">On</button></div>
     
+    <h2 style="margin-top:6px">Field reports</h2>
+    <div class="setrow"><span id="jsummary">—</span><button class="btn" id="jtoggle">On</button></div>
+    <p class="jnote">The game keeps an anonymous play journal in this browser: sessions, play time, how far villages get and how they end. No names, no seeds, nothing that identifies you, and nothing leaves unless you send it — a report opens as a public GitHub issue you can read before submitting. <a href="stats/" target="_blank" rel="noopener">See what the keepers have learned</a>.</p>
+    <div class="mrow" style="justify-content:flex-start; margin-bottom:8px"><button class="btn" id="jsend">📜 Send a field report</button><button class="btn" id="jview">What's in it?</button></div>
     <div class="setrow"><span>Current world</span><span id="setseed" style="color:var(--dim)"></span></div>
     <h2 style="margin-top:14px">Save slots</h2>
     <div id="slotrows"></div>
@@ -367,8 +376,8 @@
   </div>
 </div>
 
-<script src="game.js?v=21"></script>
-<script src="art.js?v=21"></script>
-<script src="ui.js?v=21"></script>
+<script src="game.js?v=22"></script>
+<script src="art.js?v=22"></script>
+<script src="ui.js?v=22"></script>
 </body>
 </html>

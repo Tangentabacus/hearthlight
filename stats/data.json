@@ -1,0 +1,40 @@
+{
+ "generated": "2026-12-04",
+ "reports": 0,
+ "players": 0,
+ "hours": 0,
+ "medPlayMin": 0,
+ "medSessionMin": 0,
+ "medSessions": 0,
+ "medDays": 0,
+ "returning": 0,
+ "villages": 0,
+ "bestLevel": {},
+ "ends": {},
+ "endYears": [],
+ "endMinutes": [],
+ "stopLevel": {},
+ "stopYear": {},
+ "built": {},
+ "gifts": {},
+ "forms": {},
+ "firsts": {},
+ "expeditions": [
+  0,
+  0,
+  0
+ ],
+ "exDist": {},
+ "raids": 0,
+ "deaths": {},
+ "notice": {},
+ "speed": {
+  "0": 0,
+  "1": 0,
+  "3": 0,
+  "8": 0
+ },
+ "errors": 0,
+ "errorMsgs": {},
+ "versions": {}
+}
