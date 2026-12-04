@@ -106,6 +106,7 @@ function journalTrack(ev, d) {
     case 'end': if (r) { r.end = d.how; r.year = yearNum(); } first('end_' + d.how); break;
     case 'chart': bump(J.counts, 'chart'); break;
     case 'site': bump(J.counts, 'site:' + String(d.k).slice(0, 12)); first('site'); break;
+    case 'master': bump(J.counts, 'masters'); first('master'); break;
     case 'error': J.errors.n++; J.errors.last = String(d.msg || '').slice(0, 140); break;
   }
   journalSave();
@@ -539,7 +540,7 @@ function showDefeat() {
     ? 'The fire went out, and the things in the dark came and stood in its ring, and did not leave.'
     : 'One by one they were taken, or went, until no one was left to feed the fire.';
   showChoice(L.how === 'overrun' ? '🌑 THE DARK TAKES THE RING' : '🕯️ THE HEARTH GOES COLD',
-    `${end} The fire lit by six runaways burned for ${lasted}. At its brightest it warmed ${G.peakPop || pop()} souls, and the Hearth grew to level ${G.hearth.level}. It lost ${lost} of its own to the dark and the cold. Its people found ${pages} of ${FRAGMENTS.length} pages of the world before${G.relics.length ? `, and ${G.relics.length} relic${G.relics.length > 1 ? 's' : ''}` : ''}. Somewhere a file stays open.`,
+    `${end} The fire lit by six runaways burned for ${lasted}.${(G.remembered || []).length ? ` Cut into its hearthstones: ${G.remembered.slice(-4).map(r => r.name).join(', ')}.` : ''} At its brightest it warmed ${G.peakPop || pop()} souls, and the Hearth grew to level ${G.hearth.level}. It lost ${lost} of its own to the dark and the cold. Its people found ${pages} of ${FRAGMENTS.length} pages of the world before${G.relics.length ? `, and ${G.relics.length} relic${G.relics.length > 1 ? 's' : ''}` : ''}. Somewhere a file stays open.`,
     [
       { n: 'Begin again', d: 'A new fire, in a new wood.', fn() { resetViewState(); newGame(randomSeed()); zoomTarget = cam.z; $('chronpanel').classList.add('hidden'); saveTo('auto'); } },
       { n: 'Look upon what remains', d: 'Stay a while. The chronicle is still yours to read; ⚙ starts a new village.', fn() {} },
@@ -736,6 +737,8 @@ function refreshChron() {
     if (G.seen.coin) html += `<div class="lrow"><span>Coin</span><span>${Math.floor(G.res.coin)}</span></div>`;
     html +=
       `<div class="lrow"><span>People</span><span>${adults().length} grown · ${kids} young${preg ? ` · ${preg} expecting` : ''}</span></div>` +
+      (G.villagers.some(v => renownTitle(v)) ? `<div class="lrow"><span>Known names</span><span>${G.villagers.filter(v => renownTitle(v)).sort((a, b) => b.renown - a.renown).slice(0, 4).map(v => `${v.name} (${renownTitle(v)})`).join(', ')}</span></div>` : '') +
+      ((G.remembered || []).length ? `<div class="lrow"><span>Remembered</span><span>${G.remembered.slice(-4).map(r => r.name).join(', ')}</span></div>` : '') +
       `<div class="lrow"><span>Housing</span><span>${pop()}/${housingCap()}${G.crowded ? ` · ${G.crowded} crowded` : ''}${G.homeless ? ` · ${G.homeless} cold` : ''}</span></div>`;
     {
       // the working of the village, post by post
@@ -881,14 +884,22 @@ function refreshBubble() {
     const vrole = roleOf(v);
     const job = v.injured > G.day ? 'healing' : vrole ? vrole : v.job != null ? (BUILDS[byId(v.job)?.type]?.name || '—') : (v.age < ADULT_AGE ? 'underfoot' : 'no work');
     const sp2 = v.spouse != null ? G.villagers.find(o => o.id === v.spouse) : null;
-    const knacks = JOB_TYPES.filter(j => (v.apt[j] || 1) >= 1.15);
-    inner = `<h3>${v.age < ADULT_AGE ? '👶' : '🧍'} ${v.name} ${v.family}</h3>` +
+    const crafts = JOB_TYPES.filter(j => craftTitle(v, j)).sort((a, b) => v.apt[b] - v.apt[a]).map(j => craftTitle(v, j));
+    const cur = v.job != null && byId(v.job) ? byId(v.job).type : null;
+    const learning = cur && CRAFT[cur] && !craftTitle(v, cur) ? `learning to be a ${CRAFT[cur]} (${Math.round(clamp(((v.apt[cur] || 1) - 0.85) / (SEASONED - 0.85), 0, 1) * 100)}% to seasoned)` : null;
+    const fame = renownTitle(v), deeds = [];
+    if (v.kills) deeds.push(`${v.kills} brought down`);
+    if (v.expeditions) deeds.push(`${v.expeditions} expedition${v.expeditions > 1 ? 's' : ''}`);
+    inner = `<h3>${v.age < ADULT_AGE ? '👶' : '🧍'} ${v.name} ${v.family}${fame ? ` <span class="fame">★ ${fame}</span>` : ''}</h3>` +
       `<div class="sdesc">${stage} · ${job} · ${v.state}${v.pregnant > 0 ? ' · with child' : ''}${sp2 ? ` · bound to ${sp2.name}` : ''}</div>` +
       (v.past ? `<div class="past">${v.past}</div>` : '') +
       `<div class="thought">“${thoughtFor(v)}”</div>` +
       (vrole && vrole !== 'scout' ? `<div class="sdesc">Stands at ${'♥'.repeat(Math.max(1, Math.ceil(v.hp != null ? v.hp : 3)))}${'♡'.repeat(Math.max(0, 3 - Math.ceil(v.hp != null ? v.hp : 3)))} — mends with a bed and a meal.</div>` : '') +
-      (knacks.length ? `<div class="sdesc">A knack for: ${knacks.map(j => BUILDS[j].name).join(', ')}</div>` : '') +
-      (v.trait === 'gardener' ? `<div class="sdesc">✦ Feeds the village from bare dirt.</div>` : '');
+      (v.trait && TRAITS[v.trait] ? `<div class="sdesc">✦ <b>${TRAITS[v.trait].n}</b> — ${TRAITS[v.trait].d}</div>` : '') +
+      (crafts.length ? `<div class="sdesc">⚒ ${crafts.join(', ')}</div>` : '') +
+      (learning ? `<div class="sdesc">⚒ ${learning}</div>` : '') +
+      (deeds.length ? `<div class="sdesc">★ ${deeds.join(' · ')}</div>` : '') +
+      ((v.scars || []).length ? `<div class="sdesc">Scars: ${v.scars.map(sc => `${sc.t} (year ${sc.y})`).join('; ')}</div>` : '');
     wire = () => {};
   }
   if (bub.dataset.cache !== inner) {
@@ -2347,7 +2358,7 @@ function renderExpeditionPlan() {
   $('exlist').innerHTML = G.villagers.filter(canSend).map(v => {
     const on = exPlan.ids.includes(v.id), f = fighting(v);
     return `<label class="exwho${on ? ' on' : ''}" data-id="${v.id}"><input type="checkbox" ${on ? 'checked' : ''}>` +
-      `<span><b>${v.name} ${v.family}</b>${f > 0.12 ? ' <span class="exf">— can fight</span>' : ''}${G.leader && G.leader.id === v.id ? ' <span class="exf">— the leader</span>' : ''}` +
+      `<span><b>${v.name} ${v.family}</b>${renownTitle(v) ? ` <span class="fame">★ ${renownTitle(v)}</span>` : ''}${f > 0.12 ? ' <span class="exf">— can fight</span>' : ''}${v.trait === 'keen' ? ' <span class="exf">— keen-eyed</span>' : ''}${G.leader && G.leader.id === v.id ? ' <span class="exf">— the leader</span>' : ''}` +
       `${v.expeditions ? ` <span class="exd">(${v.expeditions} expedition${v.expeditions > 1 ? 's' : ''})</span>` : ''}<br><span class="exd">${v.past || ''}</span></span></label>`;
   }).join('');
   $('exprov').innerHTML = PROVISION.map(p => {

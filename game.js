@@ -188,6 +188,9 @@ const LORE = {
   'thread_eyes':  { t: 'Noise and Pain',      x: 'They see by ordered light, and fire is noise, and noise is pain. Knowing it, your people build their fires ragged and loud on purpose. The light bites the watchers harder now.' },
   'notice':       { t: 'Being Noticed',       x: 'Every light is a report. A wider fire, a lit brazier, another roof, another mouth, a chimney smoking at noon: the watchers see it, and the Registry writes it down — and a file, once open, closes slowly. The more they have written, the more often they come, the more come, and the worse the things they send. You can grow bright and fast and draw the dark, or small and quiet and slow. The ledger keeps the count.' },
   'chart':        { t: 'The Chart',           x: 'Someone began keeping a map: charcoal on a scraped hide, every patch of ground the light or a lookout has ever touched. The Registry keeps maps too. The difference is that this one belongs to the people on it.' },
+  'veterans':     { t: 'Practice',            x: 'Hands learn. A season at the same work and the axe goes where it is meant to; two years and the others stop to watch. Leave a master at their craft and they are worth two. Move them, and they start again.' },
+  'scars':        { t: 'Scars',               x: 'Every wound that does not kill leaves its record. The scarred do not flinch the way they used to; they have learned where the dark puts its claws.' },
+  'renown':       { t: 'Stories by the Fire', x: 'Some names get said more than others. The renowned lift everyone a little just by being there, stand first when a leader is wanted — and when they die, their names are cut into the hearthstones, so the fire remembers too.' },
   'iron':         { t: 'Iron',                x: 'Red rock that rings when you strike it. The old world ran on it — the watchers are made of it. Worked in a forge it becomes something better than stone: an edge.' },
   'forge':        { t: 'The Forge',           x: 'Charcoal, bellows, an anvil made of a watcher\'s footplate. Iron goes in and edges come out: a keener axe, a hoe that bites, a spearhead the dark can feel. But a forge left cold for a few days and every edge in the village goes dull again.' },
   'sites':        { t: 'Question Marks',      x: 'The chart has places on it no one has visited — glimpsed from a lookout, or past the edge of a party\'s torch. A question mark is a promise and a dare. Send an expedition to search there.' },
@@ -853,12 +856,13 @@ function spawnVillager(o) {
     x: o.x != null ? o.x : HX + 0.5 + Math.cos(a) * r,
     y: o.y != null ? o.y : HY + 0.5 + Math.sin(a) * r,
     job: null, home: null, spouse: null, bearer: false, mom: o.mom || null,
-    pregnant: 0, injured: 0, trait: o.trait || null,
+    pregnant: 0, injured: 0, trait: o.trait || null, tr: 1, renown: 0,
     chrono: (Math.random() - 0.5) * 0.05,          // some rise early, some linger late
     state: 'idle', path: null, pi: 0, dx: null, dy: null,
     equipped: false, workTi: null,
     seat: Math.random() * Math.PI * 2, wait: 0,
   };
+  if (!v.trait && v.age >= ADULT_AGE && o.trait !== null) v.trait = rollTrait();
   // who they were before: the born-free have no before; everyone else's hands remember it
   if (v.age < ADULT_AGE) v.past = BORN_FREE;
   else {
@@ -914,6 +918,7 @@ function kill(v, reason, loreId) {
   log(`⚰️ ${v.name} ${v.family} ${reason}. The village mourns.`, 'death', [Math.floor(v.x), Math.floor(v.y)]);
   discover(loreId || 'first-death');
   G.mourning = G.day + 5;
+  remember(v, reason);
   G.deathCount = (G.deathCount || 0) + 1;
   track('death', { reason });
   if (G.leader && G.leader.id === v.id) { G.leader = null; G.electionDue = G.day + 4; }
@@ -922,6 +927,90 @@ function kill(v, reason, loreId) {
   lastFewCheck();
   return true;
 }
+/* ---------- veterans: hands that learn, bodies that remember, names that get spoken ----------
+   Every craft improves with practice (fast at first, slowly near mastery). Most grown folk carry a
+   trait. Wounds survived leave scars, and scars make hard fighters. And deeds earn renown: the
+   renowned lift the village while they live, stand for leader, and are remembered when they die. */
+const SKILL_CAP = 1.6, PRACTICE = 0.012, SEASONED = 1.2, MASTER = 1.35;
+const CRAFT = { forager: 'forager', woodcutter: 'woodcutter', fisher: 'fisher', hunter: 'hunter', farm: 'farmer', quarry: 'quarrier', delver: 'delver', watch: 'soldier', kiln: 'kiln-keeper', lookout: 'lookout', muster: 'militia', garrison: 'archer', lamplighter: 'lamplighter', forge: 'smith' };
+const TRAITS = {
+  brave:    { n: 'Brave',       d: 'Stands where others step back: fights better, and is counted a fighter.' },
+  stout:    { n: 'Stout',       d: 'Wounds close in half the time.' },
+  quick:    { n: 'Quick study', d: 'Learns any craft half again as fast.' },
+  nimble:   { n: 'Nimble',      d: 'Light on their feet: walks a tenth faster.' },
+  cheerful: { n: 'Cheerful',    d: 'Lifts the whole village a little.' },
+  keen:     { n: 'Keen-eyed',   d: 'Out in the dark, finds what others walk past.' },
+  frugal:   { n: 'Frugal',      d: 'Eats a fifth less.' },
+  gardener: { n: 'Green hands', d: 'Feeds the village from bare dirt.' },
+};
+const TRAIT_ROLL = ['brave', 'stout', 'quick', 'nimble', 'cheerful', 'keen', 'frugal'];
+const rollTrait = () => Math.random() < 0.65 ? choice(TRAIT_ROLL) : null;
+const RENOWN = [[25, 'a legend'], [12, 'renowned'], [5, 'known']];
+const renownTitle = v => (RENOWN.find(([n]) => (v.renown || 0) >= n) || [0, ''])[1];
+const skillAt = v => { const b = v.job != null ? byId(v.job) : null; return b ? v.apt[b.type] || 1 : 1; };
+function craftTitle(v, j) { const a = v.apt[j] || 1; return a >= MASTER ? `master ${CRAFT[j]}` : a >= SEASONED ? `seasoned ${CRAFT[j]}` : null; }
+function addRenown(v, n, why) {
+  const before = renownTitle(v);
+  v.renown = (v.renown || 0) + n;
+  const after = renownTitle(v);
+  if (after !== before && (v.renown || 0) >= 12) {
+    log(`★ ${v.name} ${v.family} is ${after} now${why ? ` — ${why}` : ''}. Children follow them about; the old ones tell their stories back to them.`, 'disc', [Math.floor(v.x), Math.floor(v.y)]);
+    discover('renown', [Math.floor(v.x), Math.floor(v.y)]);
+  }
+}
+/* practice: every working day makes the hands surer, fastest for the unskilled and the quick */
+function practice(v, type, dtDays, k) {
+  if (!CRAFT[type]) return;
+  const a = v.apt[type] || 1;
+  if (a >= SKILL_CAP) return;
+  const rate = PRACTICE * (k || 1) * (v.trait === 'quick' ? 1.5 : 1) * (v.age >= ELDER_AGE ? 0.5 : 1);
+  const next = Math.min(SKILL_CAP, a + rate * dtDays * Math.max(0.05, (SKILL_CAP - a) / (SKILL_CAP - 1)));
+  v.apt[type] = next;
+  if (a < MASTER && next >= MASTER) {
+    log(`🎖️ ${v.name} ${v.family} is a master ${CRAFT[type]} now. The others come to watch how it is done.`, 'disc', [Math.floor(v.x), Math.floor(v.y)]);
+    discover('veterans', [Math.floor(v.x), Math.floor(v.y)]);
+    track('master', { type });
+    addRenown(v, 3, `a master ${CRAFT[type]}`);
+  }
+}
+/* a wound survived: the body keeps the record */
+function scar(v, how) {
+  v.scars = v.scars || [];
+  if (v.scars.length && v.scars[v.scars.length - 1].d === Math.floor(G.day)) return;
+  v.scars.push({ t: how, y: yearNum(), d: Math.floor(G.day) });
+  if (v.scars.length > 4) v.scars.shift();
+  v.scarCount = (v.scarCount || 0) + 1;
+  discover('scars', [Math.floor(v.x), Math.floor(v.y)]);
+  addRenown(v, 1);
+}
+/* a blow turned aside: skill at their post, courage, and old scars */
+function parries(v) {
+  const p = (skillAt(v) - 1) * 1.2 + (v.trait === 'brave' ? 0.1 : 0) + Math.min(3, v.scarCount || 0) * 0.03;
+  return Math.random() < clamp(p, 0, 0.45);
+}
+/* a kill, credited to the hand that made it */
+function credit(v, m) {
+  v.kills = (v.kills || 0) + 1;
+  const b = v.job != null ? byId(v.job) : null;
+  if (b && CRAFT[b.type]) practice(v, b.type, 4);            // one real fight teaches more than a season of drill
+  addRenown(v, m.type === 'hulk' ? 4 : m.type === 'breaker' ? 2 : 1, m.type === 'hulk' ? 'they brought down a hulking shadow' : null);
+}
+/* the dead who did things are not only mourned; they are remembered */
+function remember(v, reason) {
+  if ((v.renown || 0) < 5) return;
+  const deeds = [];
+  const best = JOB_TYPES.filter(j => (v.apt[j] || 1) >= MASTER).map(j => `master ${CRAFT[j]}`);
+  if (best.length) deeds.push(best.join(' and '));
+  if (v.kills) deeds.push(`${v.kills} of the dark brought down`);
+  if (v.expeditions) deeds.push(`${v.expeditions} expedition${v.expeditions > 1 ? 's' : ''} into the unknown`);
+  if (v.scarCount) deeds.push(`${v.scarCount} scar${v.scarCount > 1 ? 's' : ''}`);
+  G.remembered = G.remembered || [];
+  G.remembered.push({ name: `${v.name} ${v.family}`, title: renownTitle(v), deeds, day: Math.floor(G.day), how: reason });
+  if (G.remembered.length > 30) G.remembered.shift();
+  G.mourning = Math.max(G.mourning || 0, G.day + 8);
+  log(`🕯️ The village will tell of ${v.name} ${v.family}${deeds.length ? `: ${deeds.join(', ')}` : ''}. Their name is cut into the hearthstones.`, 'ember', [HX, HY]);
+}
+
 function leaveOne(reason) {
   if (!pop() || G.lost) return;
   const v = choice(G.villagers);
@@ -1141,7 +1230,7 @@ function follow(v, dtDays, speed, wearOn) {
   // feet move faster on a worn path
   const ti = idx(clamp(Math.floor(v.x), 0, W - 1), clamp(Math.floor(v.y), 0, H - 1));
   const wr = G.wear[ti];
-  let budget = speed * dtDays * (G.tiles[ti].t === 'road' || wr >= 12 ? 1.35 : wr >= 4 ? 1.1 : 0.8);
+  let budget = speed * dtDays * (G.tiles[ti].t === 'road' || wr >= 12 ? 1.35 : wr >= 4 ? 1.1 : 0.8) * (v.trait === 'nimble' ? 1.1 : 1);
   while (budget > 0) {
     let tx, ty;
     if (v.path && v.pi < v.path.length) { tx = v.path[v.pi][0] + 0.5; ty = v.path[v.pi][1] + 0.5; }
@@ -1332,6 +1421,7 @@ function updateVillager(v, dtDays) {
 function martialStep(v, role, dtDays, speed) {
   const b = byId(v.job);
   if (!b || !b.built || b.ruined) return false;
+  practice(v, b.type, dtDays, 0.35);                          // drill, and walking the rim
   unitHp(v);
   v.cd = Math.max(0, (v.cd || 0) - dtDays);
   // a fighter down to their last strength pulls back to the fire to mend, and returns when whole
@@ -1344,7 +1434,7 @@ function martialStep(v, role, dtDays, speed) {
       if (follow(v, dtDays, speed, false)) {
         v.state = 'mending';
         v.mendT = (v.mendT || 0) + dtDays;
-        if (v.mendT >= 0.35 && G.res.food > 1) { v.hp = Math.min(3, v.hp + 1); v.mendT = 0; }
+        if (v.mendT >= (v.trait === 'stout' ? 0.2 : 0.35) && G.res.food > 1) { v.hp = Math.min(3, v.hp + 1); v.mendT = 0; }
       } else v.state = 'walk';
       return true;
     }
@@ -1393,12 +1483,13 @@ function martialStep(v, role, dtDays, speed) {
         if (role === 'archer') FX.push({ kind: 'arrow', x1: v.x, y1: v.y - 0.3, x2: target.x, y2: target.y, t: 0 });
         sfx('chop');
         if (target.type === 'skitter') target.fleeing = true;     // skittish: it runs the moment it bleeds
-        if (target.hp <= 0) killMonster(target, `is brought down by ${v.name} ${v.family}`);
+        if (target.hp <= 0) { killMonster(target, `is brought down by ${v.name} ${v.family}`); credit(v, target); }
         else if (MONSTER_TYPES[target.type].aggressive && td < 1.3 && role !== 'archer') {
           const safe = (has('spears') || (G.form && G.form.id === 'keep')) && Math.random() < 0.6;
-          if (!safe && Math.random() < 0.35) {
+          if (!safe && Math.random() < 0.35 && !parries(v)) {
             v.hp -= 1;
             if (v.hp <= 0) kill(v, 'fell holding the line', 'monster-loss');
+            else if (v.hp === 1) scar(v, `clawed holding the line`);
           }
         }
       }
@@ -1617,6 +1708,8 @@ function produce(dtDays) {
   for (const v of G.villagers) {
     if (v.state === 'work' && v.job != null) {
       presence.set(v.job, (presence.get(v.job) || 0) + workMult(v));
+      const wb = byId(v.job);
+      if (wb && wb.built && !wb.ruined) practice(v, wb.type, dtDays);
     } else if (v.state === 'helping') {
       // a child at a parent's elbow is worth a third of a pair of hands
       const par = helperParent(v);
@@ -2134,9 +2227,12 @@ function updateMonsters(dtDays) {
         // it claws back at whoever holds the line
         if (MONSTER_TYPES[m.type].aggressive || m.type === 'skitter') {
           unitHp(v);
-          v.hp -= 1;
           m.lastHarm = G.day;
-          if (v.hp <= 0) kill(v, 'fell to the dark, weapon in hand', 'monster-loss');
+          if (!parries(v)) {
+            v.hp -= 1;
+            if (v.hp <= 0) kill(v, 'fell to the dark, weapon in hand', 'monster-loss');
+            else if (v.hp === 1) scar(v, `torn by ${MONSTER_TYPES[m.type].name}`);
+          }
           if (m.type === 'skitter') m.fleeing = true;
           acted = true;
         }
@@ -2366,7 +2462,7 @@ function expeditionPlan(tx, ty, n) {
   return { d, travel, days, food: Math.ceil(days * n * EAT), wood: Math.ceil(days * EXP_TORCH) };
 }
 /* how good someone is in a fight out there: a soldier's knack, a deserter's past */
-const fighting = v => (v.apt.watch || 1) + ((v.past || '').includes('Recovery Division') ? 0.3 : 0) - 1;
+const fighting = v => (v.apt.watch || 1) + ((v.past || '').includes('Recovery Division') ? 0.3 : 0) + (v.trait === 'brave' ? 0.2 : 0) + Math.min(3, v.scarCount || 0) * 0.05 - 1;
 const canSend = v => v.age >= ADULT_AGE && !(v.injured > G.day) && !(v.pregnant > 0);
 /* the three best to send by default: steady fighters first, the leader last */
 function suggestParty() {
@@ -2435,6 +2531,7 @@ function expeditionTrouble(e) {
     discover('monster-loss');
   } else {
     v.wounds = (v.wounds || 0) + 1;
+    scar(v, `claws in the ${e.dir}ern dark`);
     log(`🧭 To the ${e.dir}, ${v.name} is hurt — claws in the dark, beyond the torch. The party slows to carry them.`, 'death', [Math.floor(e.x), Math.floor(e.y)]);
   }
 }
@@ -2470,7 +2567,7 @@ function searchFinds(e) {
       }
     }
   // and what the wild gives, more generously the further they went
-  const rolls = 1 + (Math.random() < 0.4 + far * 0.4 ? 1 : 0);
+  const rolls = 1 + (Math.random() < 0.4 + far * 0.4 ? 1 : 0) + (e.members.some(v => v.trait === 'keen') ? 1 : 0);
   for (let k = 0; k < rolls; k++) {
     const r = Math.random();
     if (r < 0.2) out.push({ res: 'food', amt: 15 + Math.floor(Math.random() * 25 * (1 + far)), text: 'a cache of dried food someone hid and never came back for' });
@@ -2488,8 +2585,9 @@ function returnExpedition(e) {
   for (const v of e.members) {
     v.x = HX + 0.5 + Math.cos(v.seat) * 2; v.y = HY + 0.5 + Math.sin(v.seat) * 2;
     v.state = 'idle'; v.dx = null; v.path = null;
-    if (v.wounds) { v.injured = G.day + 6 * v.wounds; v.wounds = 0; }
+    if (v.wounds) { v.injured = G.day + 6 * v.wounds * (v.trait === 'stout' ? 0.5 : 1); v.wounds = 0; }
     v.expeditions = (v.expeditions || 0) + 1;
+    addRenown(v, 2 + Math.min(3, e.found.filter(f => f.site != null || f.lore || f.relic).length), `home from the ${e.dir} with stories`);
     G.villagers.push(v);
   }
   const at = [HX, HY];
@@ -2935,7 +3033,8 @@ function visitorEvent() {
     [
       { n: 'Take them in', d: 'A bed, a bowl, and time.', fn() {
         const v = spawnVillager({ age: 5 + Math.random() * 8 });
-        v.injured = G.day + 48;
+        v.injured = G.day + (v.trait === 'stout' ? 24 : 48);
+        scar(v, 'torn by claws on the road here');
         log(`${v.name} ${v.family} is carried to a bed by the fire. They will heal — slowly — and they will not forget.`);
         G.debts.push({ kind: 'healed', due: v.injured + 1, who: v.id });
       } },
@@ -3042,6 +3141,8 @@ function updateHappiness() {
   if (G.leader && G.leader.focus === 'keeper') h += 6;
   if (G.leader && G.leader.focus === 'broker') h -= 4;
   if (G.pet) h += 4;
+  h += Math.min(6, G.villagers.filter(v => v.trait === 'cheerful').length * 2);
+  h += Math.min(4, G.villagers.filter(v => (v.renown || 0) >= 12).length);      // someone to point to
   if (G.flags.statueAwake) h += 4;                    // the faceless one, left faceless                                   // someone warm who asks for nothing
   if (evActive('minstrel')) h += 10;
   if (evActive('howling')) h -= 6;
@@ -3137,7 +3238,8 @@ function onNewYear() {
       const par = helperParent(v) || (v.mom != null ? G.villagers.find(o => o.id === v.mom) : null);
       const pb = par && par.job != null ? byId(par.job) : null;
       if (pb) v.parentJobType = pb.type;
-      log(`${v.name} ${v.family} has come of age, and takes up work${pb ? ` — drawn to the ${BUILDS[pb.type].name.toLowerCase()}, like family before` : ''}.`);
+      if (!v.trait) v.trait = rollTrait();
+      log(`${v.name} ${v.family} has come of age, and takes up work${pb ? ` — drawn to the ${BUILDS[pb.type].name.toLowerCase()}, like family before` : ''}${v.trait ? ` (${TRAITS[v.trait].n.toLowerCase()}, everyone agrees)` : ''}.`);
     }
     if (v.age > 18 && Math.random() < (v.age - 18) * 0.06) kill(v, 'died, old and warm, beside the fire');
   }
@@ -3255,15 +3357,19 @@ function holdElection() {
   G.flags.electionOpen = true;
   const picks = [];
   const pool = [...cands];
+  // the best-known stands up first; then whoever the fire's mood picks
+  const known = pool.filter(v => (v.renown || 0) >= 5).sort((a, b) => b.renown - a.renown);
+  if (known.length) picks.push(pool.splice(pool.indexOf(known[0]), 1)[0]);
   while (picks.length < 3 && pool.length) picks.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
   const fpool = [...LEADER_FOCUSES];
   const focuses = picks.map(() => fpool.splice(Math.floor(Math.random() * fpool.length), 1)[0]);
   showChoice('🗳️ The Village Gathers', 'The village is large enough to want a leader — someone to keep the tallies and the long view. Three stand up by the fire.',
     picks.map((v, i) => ({
       n: `${v.name} ${v.family}, ${focuses[i].n}`,
-      d: `${v.age >= ELDER_AGE ? 'Elder. ' : ''}Under them, ${focuses[i].d}. (And the Ledger is opened.)`,
+      d: `${v.age >= ELDER_AGE ? 'Elder. ' : ''}${renownTitle(v) ? `${renownTitle(v)[0].toUpperCase() + renownTitle(v).slice(1)}. ` : ''}Under them, ${focuses[i].d}. (And the Ledger is opened.)`,
       fn() {
         G.leader = { id: v.id, name: `${v.name} ${v.family}`, focus: focuses[i].id, title: focuses[i].n };
+        addRenown(v, 3, 'raised up to lead');
         G.flags.electionOpen = false;
         log(`🗳️ ${v.name} ${v.family} is raised on shoulders by the fire — ${focuses[i].n}. The Ledger is opened.`, 'disc', [HX, HY]);
         discover('leader');
@@ -3451,7 +3557,7 @@ function tick(dtDays) {
 
   let eat = 0;
   for (const v of G.villagers) {
-    eat += (v.age < ADULT_AGE ? 0.45 : isMilitia(v) ? 0.9 : EAT);
+    eat += (v.age < ADULT_AGE ? 0.45 : isMilitia(v) ? 0.9 : EAT) * (v.trait === 'frugal' ? 0.8 : 1);
     if (v.trait === 'gardener') addRes('food', 2.2 * dtDays);
   }
   eat *= (has('heartyfolk') ? 0.75 : 1);
@@ -3496,7 +3602,7 @@ function newGame(seedStr) {
     hearth: { level: 1 },
     fire: { fuel: FUEL_MAX, lit: true },
     form: null, leader: null, electionDue: 0,
-    perks: [], relics: [], lore: [], flags: {}, event: null, debts: [], frags: [], awake: {}, expeditions: [],
+    perks: [], relics: [], lore: [], flags: {}, event: null, debts: [], frags: [], awake: {}, expeditions: [], remembered: [],
     happy: 60, starve: 0, gloom: 0, warnedFloor: false, homesDirty: true,
     crowded: 0, homeless: 0, mourning: 0,
     villagers: [], builds: [], monsters: [],
@@ -3562,9 +3668,11 @@ function deserialize(raw) {
     for (const v of G.villagers) {
       for (const j of JOB_TYPES) if (v.apt[j] == null) v.apt[j] = 1;
       if (!v.past) v.past = v.age < ADULT_AGE + 1 ? BORN_FREE : choice(PASTS).t;     // older saves: give them a before
+      if (!v.tr) { v.tr = 1; if (!v.trait && v.age >= ADULT_AGE) v.trait = rollTrait(); if (v.renown == null) v.renown = 0; }
     }
     G.frags = G.frags || [];
     G.expeditions = G.expeditions || [];
+    G.remembered = G.remembered || [];
     if (!Number.isFinite(G.res.iron)) G.res.iron = 0;
     if (G.seen.iron == null) G.seen.iron = G.res.iron > 0;
     if (!Array.isArray(G.sites)) G.sites = placeSites(G.seedStr || 'old', G.tiles);   // older woods: their sites were always there
