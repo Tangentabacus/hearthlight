@@ -148,16 +148,24 @@ ${tile(S.medSessionMin, 'median session, minutes')}${tile(S.medSessions, 'median
 `;
 }
 
+/* write the page and its data. A night with nothing new keeps the old date, so the files come out
+   byte-for-byte the same and the workflow has nothing to commit. Returns whether the stats changed. */
+function build(reports, outDir, today) {
+  const S = aggregate(Array.isArray(reports) ? reports : []);
+  fs.mkdirSync(outDir, { recursive: true });
+  let prev = null;
+  try { prev = JSON.parse(fs.readFileSync(path.join(outDir, 'data.json'), 'utf8')); } catch (e) { prev = null; }
+  const same = !!prev && (({ generated, ...rest }) => JSON.stringify(rest))(prev) === JSON.stringify(S);
+  const generated = same && typeof prev.generated === 'string' ? prev.generated : today;
+  fs.writeFileSync(path.join(outDir, 'index.html'), page(S, generated));
+  fs.writeFileSync(path.join(outDir, 'data.json'), JSON.stringify({ generated, ...S }, null, 1));
+  return { S, changed: !same };
+}
 if (require.main === module) {
   const [input, outDir] = process.argv.slice(2);
   let reports = [];
   try { reports = JSON.parse(fs.readFileSync(input, 'utf8')); } catch (e) { reports = []; }
-  if (!Array.isArray(reports)) reports = [];
-  const S = aggregate(reports);
-  fs.mkdirSync(outDir, { recursive: true });
-  const generated = new Date().toISOString().slice(0, 10);
-  fs.writeFileSync(path.join(outDir, 'index.html'), page(S, generated));
-  fs.writeFileSync(path.join(outDir, 'data.json'), JSON.stringify({ generated, ...S }, null, 1));
-  console.log(`stats: ${S.players} players, ${S.reports} reports`);
+  const { S, changed } = build(reports, outDir, new Date().toISOString().slice(0, 10));
+  console.log(`stats: ${S.players} players, ${S.reports} reports${changed ? '' : ' (nothing new)'}`);
 }
-module.exports = { clean, aggregate, page };
+module.exports = { clean, aggregate, page, build };
