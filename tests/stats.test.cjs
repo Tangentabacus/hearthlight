@@ -66,3 +66,18 @@ test('the simulation announces what happened, and stays silent without a journal
   vm.runInContext(src, quiet);
   assert.doesNotThrow(() => vm.runInContext(`newGame('quiet'); track('build', { type: 'x' });`, quiet));
 });
+
+test('a night with no new reports changes nothing on disk', () => {
+  const { build } = require('../tools/build-stats.cjs');
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hl-stats-'));
+  const reports = [{ issue: 1, data: report('pA') }];
+  assert.equal(build(reports, dir, '2026-12-03').changed, true, 'the first build writes');
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8'), data = fs.readFileSync(path.join(dir, 'data.json'), 'utf8');
+  assert.equal(build(reports, dir, '2026-12-04').changed, false);
+  assert.equal(fs.readFileSync(path.join(dir, 'index.html'), 'utf8'), html, 'same page, same date');
+  assert.equal(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'), data);
+  assert.equal(build([...reports, { issue: 2, data: report('pB') }], dir, '2026-12-05').changed, true, 'a new report moves the date');
+  assert.match(fs.readFileSync(path.join(dir, 'index.html'), 'utf8'), /2026-12-05/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
